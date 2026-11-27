@@ -111,6 +111,10 @@ decisions here, propose a commit).
   localStorage; without stored choice, collapsed on narrow screens.
 - Client code: `window.ChatPlayground.announce(text)` is the only way to
   use the live region.
+- WebSocket: one subscription per socket (its page's conversation, via
+  `hello`); server pushes go through `publish(conversationId, msg)` to all
+  subscribed tabs. Client code uses `ChatPlayground.connection`
+  (`request`/`on`), never a raw WebSocket.
 - Configuration: `config.json` (git-ignored) copied from `config.example.json`;
   every new option must be added to `DEFAULTS` in `server/config.js`, to
   its validation, and to `config.example.json`.

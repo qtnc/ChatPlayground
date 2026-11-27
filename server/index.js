@@ -6,6 +6,7 @@ import { loadConfig, ConfigError } from './config.js';
 import { createApp } from './app.js';
 import { setupWebSocket } from './ws.js';
 import { createStorage } from './storage/index.js';
+import { JobManager } from './jobs.js';
 
 async function main() {
   // --config <file> selects another configuration file (e.g. config.mock.json).
@@ -32,7 +33,9 @@ async function main() {
   console.log(`Data directory: ${config.dataDir} (${count} conversation${count === 1 ? '' : 's'})`);
 
   const server = http.createServer(createApp({ config, storage }));
-  setupWebSocket(server);
+  // In-flight upstream requests, independent of sockets (used from step 8).
+  const jobs = new JobManager();
+  setupWebSocket(server, { config, storage, jobs });
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

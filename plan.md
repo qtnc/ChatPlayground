@@ -34,12 +34,13 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 7 — WebSocket client and reconnection.**
-- Steps 1–6 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 8 — Sending and receiving messages.**
+- Steps 1–7 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
-  tests (49 passing). `llm` and `jobs` are not wired into
+  WebSocket client with reconnection, subscriptions + hello/state,
+  tests (53 passing). `llm` and `jobs` are not wired into
   `server/index.js` yet (done in steps 7–8).
 
 ## Progress log
@@ -202,6 +203,42 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
   - Checked in the browser pane: keyboard toggle (focus stays on the
     button, state saved), 404 page, 375 px width without horizontal
     scroll, dark mode. `.claude/launch.json` added (`app-mock` config).
+- 2026-11-27 — Step 7 done. No real request used.
+  - `server/ws.js`: `setupWebSocket(httpServer, {config, storage, jobs})`
+    → `{wss, publish(conversationId, msg), subscriberCount(id), close()}`.
+    Protocol documented at the top of the file. A socket is subscribed to
+    at most one conversation (the one of its page) via `hello
+    {conversationId}` → `state {conversationId, pending, startedAt,
+    messageCount, lastPage}`; `conversationId: null` = new conversation
+    page (state with 0 messages, no subscription); unknown/invalid id →
+    `fail not_found` and the socket is unsubscribed. Handlers may be async;
+    lookup uses `Object.hasOwn` (no prototype names). Heartbeat: server
+    ping every 30 s, sockets that did not answer are terminated. Max
+    payload 1 MB.
+  - `server/index.js` creates the `JobManager` and passes it to ws (job
+    events are not published yet: step 8 defines the messages).
+  - Pages: `<main data-conversation-id="…">` on chat pages (`""` for a new
+    conversation; attribute absent on other pages, which open no
+    WebSocket). `layout()` takes `conversationId`.
+  - `public/app.js` `createConnection(conversationId)` →
+    `{request(type, data), on(type, fn), isOpen()}`, exposed as
+    `ChatPlayground.connection`. Requests get an id and a promise (30 s
+    timeout; errors have `code` = server fail error, `timeout` or
+    `disconnected`; pending requests are rejected on disconnect). Pushed
+    messages dispatched with `on(type)`. Events: `state` (after each
+    hello, with `reconnected: true` after a loss — step 8 uses it to catch
+    up), `helloFailed {code, reconnected}`, `connectionLost`. Backoff 1 s
+    doubling to 30 s, reset on success, on `online` and when the tab
+    becomes visible. "Connection lost" is announced once per loss (also if
+    the first attempt fails), "Connection restored" on reopen. `pagehide`
+    closes quietly (no announcement, keeps bfcache), `pageshow` (persisted)
+    reconnects.
+  - Tests: `test/ws.test.js` (ping, protocol errors, hello/state incl.
+    pending job, two tabs subscribed, switching, unsubscribe on failed hello
+    and on close).
+  - Checked in the browser pane: server stopped → "Connexion perdue…"
+    announced once despite retries; server restarted → reconnected,
+    "Connexion rétablie", `state` with `reconnected: true`.
 
 ---
 
@@ -461,9 +498,9 @@ and HTTP errors; metadata is stripped from upstream messages.
 both languages; sidebar toggles by keyboard; layout usable at mobile width.
 
 ### Step 7 — WebSocket client and reconnection
-- [ ] `public/app.js` WebSocket wrapper: request ids, promises, reconnect
+- [x] `public/app.js` WebSocket wrapper: request ids, promises, reconnect
       with backoff, live-region announcement of connection lost / restored.
-- [ ] Server: subscriptions per conversation, `hello` → `state`.
+- [x] Server: subscriptions per conversation, `hello` → `state`.
 
 **Done when**: stopping and restarting the server reconnects the page
 automatically with both announcements; two tabs on the same conversation are

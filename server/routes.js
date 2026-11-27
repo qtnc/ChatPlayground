@@ -36,7 +36,7 @@ export function createRouter({ config = {}, storage, i18n }) {
   router.get('/', async (req, res) => {
     const title = req.t('conversation.new');
     send(req, res, 200, {
-      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, null), hasPrompt: true,
+      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, null), hasPrompt: true, conversationId: null,
     });
   });
 
@@ -45,7 +45,7 @@ export function createRouter({ config = {}, storage, i18n }) {
     if (!conversation) return sendNotFound(req, res, 'conversation');
     const title = conversationTitle(req, conversation);
     send(req, res, 200, {
-      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, conversation.id), hasPrompt: true,
+      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, conversation.id), hasPrompt: true, conversationId: conversation.id,
     });
   });
 

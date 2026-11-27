@@ -82,6 +82,9 @@ test('existing conversation page', async () => {
   assert.match(body, /<h1 id="conversation-title">Recipe ideas<\/h1>/);
   assert.ok(body.includes(`<a href="/c/${existing.id}" aria-current="page">Recipe ideas</a>`));
   assert.match(body, /<a href="\/">New conversation<\/a>/, '"New conversation" not current');
+  assert.ok(body.includes(`<main id="main" tabindex="-1" data-conversation-id="${existing.id}">`));
+  assert.ok((await get('/')).body.includes('<main id="main" tabindex="-1" data-conversation-id="">'));
+  assert.ok((await get('/nope')).body.includes('<main id="main" tabindex="-1">'), 'no WebSocket on other pages');
 
   const h = await get(`/c/${hostile.id}`);
   assert.match(h.body, /<title>&lt;script&gt;alert\(1\)&lt;\/script&gt; – ChatPlayground<\/title>/);

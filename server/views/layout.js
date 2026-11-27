@@ -50,9 +50,12 @@ ${conversations.map((c) => html`<li><a href="/c/${c.id}"${c.id === currentId ? h
  * @param {*} options.sidebar sidebar markup (see sidebar()), or null
  * @param {boolean} [options.hasPrompt] the page contains the prompt textarea
  *   (#prompt): the skip link goes there, otherwise to <main>
+ * @param {string|null} [options.conversationId] conversation shown on a chat
+ *   page (null = new conversation), sent by app.js in its WebSocket hello;
+ *   undefined on other pages (no WebSocket)
  * @param {object} options.i18n i18n instance (languages, client strings)
  */
-export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, i18n }) {
+export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, i18n }) {
   const appName = req.t('app.name');
   return html`<!doctype html>
 <html lang="${req.locale}">
@@ -72,7 +75,7 @@ export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPromp
 ${sidebarHtml ? html`<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>${req.t('sidebar.toggle')}</button>` : ''}
 </header>
 ${sidebarHtml}
-<main id="main" tabindex="-1">
+<main id="main" tabindex="-1"${conversationId === undefined ? '' : html` data-conversation-id="${conversationId ?? ''}"`}>
 ${body}
 <div id="live-status" class="live-status" role="status"></div>
 </main>
