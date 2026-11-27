@@ -1,0 +1,7 @@
+*.key
+*.env
+*.log
+out*.txt
+node_modules/
+data/
+config.json

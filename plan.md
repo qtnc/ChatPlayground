@@ -1,0 +1,437 @@
+# ChatPlayground — Implementation plan
+
+A small, accessible (screen-reader first) web chat application talking to an
+OpenAI-compatible Chat Completions endpoint (OpenRouter for testing).
+
+Goals: learn the Chat Completions API, experiment with models and parameters,
+and serve as a reusable base for more specialised applications.
+
+---
+
+## How to resume work (read this first)
+
+This plan is the single source of truth for progress. It is written so that
+work can resume from a fresh conversation with no other context.
+
+1. Read `CLAUDE.md` (working rules + decisions) and this file.
+2. Look at **Current status** below: it names the next step.
+3. Before coding, check the actual state of the repository (`git log`,
+   `git status`, files present) and compare with the step checkboxes; if they
+   disagree, trust the repository, fix the plan, and tell the user.
+4. Implement **one step at a time**. A step is finished only when every item
+   of its "Done when" list has been verified.
+5. At the end of a step:
+   - tick its checkboxes (`[x]`), update **Current status**;
+   - add a line to **Progress log** (date, step, what was done, deviations
+     from the plan, anything the next step must know);
+   - record any new decision in `CLAUDE.md` ("Decisions taken");
+   - propose a commit to the user (one commit per step, message
+     `Step N: <title>`).
+6. If a step reveals that the plan is wrong or incomplete, update the plan
+   first (and say so in the Progress log) rather than silently diverging.
+
+Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
+
+## Current status
+
+- **Next step: Step 1 — Project skeleton.**
+- All design decisions are taken (see `CLAUDE.md`). No code written yet.
+
+## Progress log
+
+- 2026-11-27 — Planning: requirements discussed, decisions recorded in
+  `CLAUDE.md`, plan written. No code yet.
+
+---
+
+## 0. Architecture overview
+
+- **Server**: Node.js (>= 22, currently v24), ES modules, `express` for HTTP
+  and static files, `ws` for WebSocket, `markdown-it` for rendering.
+  No other runtime dependency unless needed (`crypto.randomUUID()` for UUIDs,
+  native `fetch` + `AbortController` for upstream calls, `node:test` for tests).
+- **Navigation: server-rendered pages.** Each conversation and each page of
+  it has a real URL (`/c/<id>?page=N`; conversation list page in the query,
+  e.g. `?cpage=N`). Links are real links; following one loads a new page,
+  which every screen reader / browser handles natively (new title, reading
+  from the top, history, bookmarks). HTML is produced with plain template
+  functions (template literals + an escaping helper), no template engine.
+- **WebSocket only for live work** on the current page: sending a prompt,
+  stop, receiving the answer, errors, dialog data (models, system prompts),
+  rename/delete, settings changes. Automatic reconnection with exponential
+  backoff (1 s, 2 s, 4 s … max 30 s).
+- **Requests survive navigation** (requirement confirmed by the user):
+  - in-flight upstream requests live in `jobs.js`, keyed by conversation id,
+    independent of any socket;
+  - when a conversation page is rendered while its job is pending, the HTML
+    is rendered directly in the "waiting" state: stop button visible, send
+    button hidden, a visible "Waiting for the answer…" notice;
+  - each socket subscribes to the conversation of its page; when the job
+    ends (answer, error, stop), every subscribed socket (several tabs
+    possible) is notified;
+  - if no socket is connected at that moment, the answer is simply stored and
+    appears on the next page load;
+  - after a reconnection, the client sends `hello {conversationId}` and the
+    server replies with the current state (pending or not, number of
+    messages) so the page can catch up (insert the missed answer or show a
+    link to the last page).
+- **Single rendering code path**: the server renders a message to an HTML
+  fragment with the same function whether it is part of a full page or pushed
+  over the WebSocket; the client only inserts fragments.
+- **No streaming**: the full answer is sent once complete.
+- **No auto-scroll, no infinite scroll**: only explicit pagination links.
+- **Markdown rendered server-side** (`markdown-it`, raw HTML disabled, headings
+  shifted by 2 levels: `#` → H3, `##` → H4 … capped at H6).
+- **Storage**: flat JSON files behind a storage module (interface:
+  list/get/save/delete conversations, system prompts, model cache), so it can
+  be swapped for SQLite (`node:sqlite`) later.
+- **Bind to 127.0.0.1 by default** (no authentication yet).
+- **Accessibility**: standard semantic HTML first, ARIA only where HTML has
+  no equivalent. No hack targeting one screen reader / browser combination if
+  it degrades another. Targets: JAWS, NVDA, VoiceOver (macOS, iOS),
+  TalkBack; Chrome, Firefox, Edge, Safari. Primary test setup: JAWS + Chrome.
+- **Minimal CSS**: readable layout for sighted users, responsive (mobile),
+  visible focus, good contrast, light/dark via `prefers-color-scheme`,
+  `prefers-reduced-motion` respected.
+- **Mock = separate stub server** (`mock/`): a tiny standalone
+  OpenAI-compatible HTTP server (`/v1/chat/completions`, `/v1/models`) on its
+  own port. The application contains **no mock code**: it is simply pointed
+  at the stub via `baseUrl` in `config.json`.
+
+### File layout
+
+```
+server/
+  index.js            entry point: load config, start express + ws
+  config.js           load & validate config.json, defaults
+  i18n.js             locale detection (Accept-Language + cookie), string lookup
+  routes.js           HTTP routes (pages)
+  views/              template functions (layout, sidebar, messages, pagination, dialogs)
+  ws.js               WebSocket protocol handlers, subscriptions per conversation
+  llm.js              Chat Completions client (fetch, abort, usage/cost extraction)
+  jobs.js             in-flight requests per conversation (independent of sockets)
+  models.js           /models fetch, raw JSON cache, periodic refresh, normalisation
+  markdown.js         markdown-it instance with heading shift
+  storage/
+    index.js          storage interface
+    json-files.js     flat JSON implementation
+public/
+  app.js              client logic (ws, sending, dialogs, focus management)
+  styles.css
+locales/
+  en.json
+  fr.json
+mock/                 stub server, fully separate from the application
+  server.js
+  fixtures/           canned answers, models list, captured real responses
+data/                 (git-ignored) runtime data
+  conversations/<uuid>.json
+  system-prompts.json
+  models-cache.json
+  last-settings.json
+test/                 node:test unit tests
+config.example.json   committed; config.json is git-ignored
+```
+
+### Server configuration (`config.json`)
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 3000,
+  "baseUrl": "https://openrouter.ai/api/v1/",
+  "apiKeyFile": "openrouter.key",
+  "defaultModel": "openrouter/free",
+  "extraBody": {},
+  "extraHeaders": { "HTTP-Referer": "http://localhost", "X-Title": "ChatPlayground" },
+  "messagesPerPage": 20,
+  "conversationsPerPage": 25,
+  "modelsRefreshHours": 24,
+  "requestTimeoutSeconds": 300,
+  "dataDir": "data",
+  "showReasoning": true,
+  "focusOnAnswer": "auto",
+  "titleWords": 8
+}
+```
+
+- `extraBody` is merged into every Chat Completions request body.
+- `extraHeaders` are added to every upstream request.
+- `focusOnAnswer`: `"always"` | `"auto"` | `"never"` (see step 8).
+- `showReasoning`: display returned reasoning text in a collapsed `<details>`.
+- The API key is read from `apiKeyFile` only, never logged, never sent to the client.
+- Later: `titleGeneration: { "enabled": false, "model": "...", "systemPrompt": "..." }`.
+
+### Conversation file format
+
+```json
+{
+  "id": "uuid",                  // created at first message, also used as session id
+  "title": "first words of the first message",
+  "createdAt": "ISO date",
+  "updatedAt": "ISO date",       // date of last message, used for sorting
+  "settings": { "model": "...", "temperature": null, "maxTokens": null,
+                "reasoningEffort": null },
+  "systemPrompt": { "id": "...", "name": "...", "content": "...", "updatedAt": "ISO date" },
+  "messages": [
+    { "role": "user", "content": "...", "date": "ISO date" },
+    { "role": "assistant", "date": "ISO date",
+      "raw": { /* choices[0].message exactly as returned, re-sent as-is */ },
+      "model": "model actually used (response.model)",
+      "systemPromptName": "name of the system prompt in effect",
+      "usage": { /* raw usage object */ },
+      "cost": 0.00012 }
+  ]
+}
+```
+
+- Each user and assistant message is a separate item (pagination counts them
+  individually: 20 messages per page = 10 exchanges).
+- Only the upstream-relevant fields are sent back; our metadata (`date`,
+  `usage`, `cost`, `model`, `systemPromptName`) is stripped when building
+  the request.
+- `systemPrompt` is a **snapshot** (copy) of the chosen system prompt. If the
+  original prompt is later edited (its `updatedAt` is newer than the
+  snapshot's), the conversation shows "The system prompt has been modified"
+  with a button to apply the new version to this conversation. Choosing
+  another system prompt in a conversation applies from the next turn.
+- Future (tools): several consecutive messages of the same role may exist.
+  Display code must be able to group consecutive messages under a single
+  heading; storage keeps them separate.
+- Error messages are never stored.
+
+### WebSocket protocol (draft)
+
+Client → server: `hello {conversationId?}`, `send {conversationId|null, text, settings}`,
+`stop {conversationId}`, `renameConversation`, `deleteConversation`,
+`listModels`, `listSystemPrompts`, `saveSystemPrompt`, `deleteSystemPrompt`,
+`updateSettings {conversationId, settings}`, `applySystemPromptUpdate {conversationId}`.
+
+Server → client: `state {pending, messageCount, lastPage}` (after hello),
+`messageAccepted` (user message stored, conversation id + URL assigned,
+rendered fragment), `answer` (rendered fragment + usage + totals), `error`
+(rendered details, not stored; user text returned for the textarea),
+`stopped` (user text returned to the textarea), `models`, `systemPrompts`,
+generic `ack`/`fail` for request ids.
+
+---
+
+## Steps
+
+Each step lists its tasks and a **Done when** list that must be verified
+before ticking it.
+
+### Step 1 — Project skeleton
+- [ ] `npm init`, `"type": "module"`, scripts `start`, `dev` (`node --watch`),
+      `mock` (start the stub), `test`.
+- [ ] Install `express`, `ws`, `markdown-it`.
+- [ ] `config.example.json`, `server/config.js` (defaults, validation, clear
+      error if the key file is missing; key never printed).
+- [ ] Extend `.gitignore`: `node_modules/`, `data/`, `config.json`.
+- [ ] `server/index.js`: Express serves `public/` and a placeholder page;
+      WebSocket server on the same port answering a `ping` with `pong`.
+
+**Done when**: `npm start` starts the server on 127.0.0.1:3000, the
+placeholder page loads, a WebSocket ping/pong works, `npm test` runs (even
+with a single trivial test), a missing config/key gives a clear message.
+
+### Step 2 — Mock stub server
+- [ ] `mock/server.js`: standalone HTTP server (port 3001 by default),
+      no import from `server/`.
+- [ ] `POST /v1/chat/completions`: canned Markdown answers (headings, lists,
+      code, links, long text), realistic `usage` (incl. cached and reasoning
+      tokens, cost), optional `reasoning` field, configurable delay (to test
+      stop and navigation during a request), simulated errors triggered by
+      keywords in the prompt (`#error429`, `#error500`, `#timeout`, `#slow`).
+- [ ] `GET /v1/models`: fixture list (a few models with various modalities,
+      pricing, supported parameters, one without text output).
+- [ ] **One** real request to `openrouter/free` and one to `/models` to
+      capture the real response shapes; saved under `mock/fixtures/`
+      (no secret; the models list may be trimmed). Make the stub faithful
+      to them.
+
+**Done when**: `npm run mock` starts the stub; requests with `curl` (or a
+small Node script) return answers and errors matching the real captured
+format; the real fixtures are saved.
+
+### Step 3 — Internationalisation
+- [ ] `locales/en.json`, `locales/fr.json` (flat keys, `{placeholder}` interpolation).
+- [ ] `server/i18n.js`: detection from `Accept-Language`, overridden by a `lang` cookie.
+- [ ] `<html lang="…">`; strings needed by `app.js` embedded as JSON in the page.
+- [ ] Language menu (`<select>` + submit button in a small form) setting the cookie.
+
+**Done when**: placeholder page shows in French with a French browser and
+English otherwise; the menu switches language and the choice persists;
+unit tests for detection and interpolation pass.
+
+### Step 4 — Storage layer
+- [ ] Storage interface + flat JSON implementation (atomic write: temp file + rename).
+- [ ] In-memory index of conversations (id, title, updatedAt), rebuilt from
+      files at startup, for sorted/paginated listing.
+- [ ] System prompts and last-used settings storage.
+
+**Done when**: unit tests cover create/read/update/delete, sorted pagination
+and index rebuild after restart.
+
+### Step 5 — LLM client and jobs
+- [ ] `server/llm.js`: build request (model, messages, system prompt,
+      temperature, max_tokens, reasoning, session id, `extraBody`), POST
+      `{baseUrl}chat/completions`, abort support, timeout.
+- [ ] Extract usage: prompt / completion / cached / reasoning tokens, cost
+      (from `usage.cost` if returned, else computed from model pricing).
+- [ ] Detailed error objects (HTTP status, provider error body, network error).
+- [ ] `server/jobs.js`: one in-flight request per conversation, independent
+      of sockets, event emitter notifying completion / error / stop.
+
+**Done when**: tests against the mock stub pass for success, abort, timeout
+and HTTP errors; metadata is stripped from upstream messages.
+
+### Step 6 — Page layout
+- [ ] Layout template: skip link to the prompt, `<nav>` sidebar, `<main>`
+      with H1 = conversation title ("New conversation" initially),
+      `<title>` = conversation title.
+- [ ] Routes: `/` (new conversation), `/c/<id>` (existing, 404 page if unknown).
+- [ ] Collapsible sidebar: toggle button with `aria-expanded` /
+      `aria-controls`, state remembered (localStorage).
+- [ ] One polite live region (`role="status"`) for short announcements only.
+- [ ] Minimal CSS.
+
+**Done when**: pages render with correct landmarks, headings and titles in
+both languages; sidebar toggles by keyboard; layout usable at mobile width.
+
+### Step 7 — WebSocket client and reconnection
+- [ ] `public/app.js` WebSocket wrapper: request ids, promises, reconnect
+      with backoff, live-region announcement of connection lost / restored.
+- [ ] Server: subscriptions per conversation, `hello` → `state`.
+
+**Done when**: stopping and restarting the server reconnects the page
+automatically with both announcements; two tabs on the same conversation are
+both subscribed.
+
+### Step 8 — Sending and receiving messages
+- [ ] Textarea with label + send button; Ctrl+Enter sends.
+- [ ] While waiting: send button hidden, stop button shown; if focus was on
+      the send button it moves to the stop button (and back afterwards);
+      live region: "Message sent, waiting for the answer…".
+- [ ] Page rendered in waiting state when a job is pending (navigation
+      during a request).
+- [ ] First message: UUID created, URL updated with `history.replaceState`
+      to `/c/<id>`, title set from the first words of the message.
+- [ ] On answer: fragment appended, live region "Answer received", then
+      focus according to `focusOnAnswer`:
+  - `always`: focus the answer's H2 (`tabindex="-1"`);
+  - `auto`: same, unless focus is in the prompt textarea or inside an open dialog;
+  - `never`: focus untouched.
+- [ ] If the answer does not fit on the displayed page, show a link to the
+      new last page instead of appending.
+- [ ] Stop: aborts the upstream request, removes the stored user message and
+      puts its text back into the textarea; live region "Request stopped".
+- [ ] Error: displayed as a non-stored message block (H2 "Error" + details);
+      the user message is removed and its text restored, as for stop.
+- [ ] Assistant message re-sent as-is on later turns.
+
+**Done when** (with the mock): send, answer, stop, errors (429/500/timeout)
+behave as described; navigating to another conversation during a `#slow`
+request and coming back shows the waiting state with the stop button, and
+the answer arrives on that page; with the server stopped during a request
+the page catches up after reconnection; then **one** real request to
+`openrouter/free` succeeds.
+
+### Step 9 — Message display and Markdown
+- [ ] Each message: H2 "Your message" / "Assistant" + date (`<time>`).
+- [ ] `server/markdown.js`: heading shift (+2, capped at H6), `html: false`,
+      `linkify: true`, external links with `rel="noopener noreferrer"`.
+- [ ] Below each assistant message: model actually used, system prompt
+      name, tokens in / out / cached / reasoning, cost (available values only).
+- [ ] Reasoning text, if returned and `showReasoning` is true, in a
+      collapsed `<details>` before the answer.
+- [ ] Display grouping of consecutive same-role messages (prepared for tools).
+
+**Done when**: unit tests for heading shift and HTML escaping pass; stats
+and reasoning display correctly with the mock and survive a page reload.
+
+### Step 10 — Pagination
+- [ ] Shared component: `<nav aria-label="…">` with first / previous / next /
+      last links + "Page X of Y"; hidden when only one page; links to the
+      current page rendered as plain text.
+- [ ] Messages: 20 per page (configurable), opens on the last page.
+- [ ] Conversations: 25 per page (configurable), sorted by `updatedAt` descending.
+
+**Done when**: unit tests for page computation pass; with small page sizes
+in `config.json`, both paginations work and hide when unnecessary.
+
+### Step 11 — Conversation list management
+- [ ] Sidebar: "New conversation" link + list of links (title + last message date).
+- [ ] Per item `<details><summary>Options for «title»</summary>`: open,
+      rename (inline form), delete (confirmation).
+- [ ] Rename updates H1 and `<title>` when it is the current conversation;
+      deleting the current conversation goes to `/`.
+
+**Done when**: open / rename / delete work by keyboard with sensible focus
+after each action and a live-region confirmation.
+
+### Step 12 — Model choice dialog
+- [ ] `server/models.js`: fetch `{baseUrl}models`, store raw JSON + fetch
+      date, refresh after `modelsRefreshHours`, survive restart; fallback to
+      cache if fetch fails.
+- [ ] Normalise: name, id, input/output modalities, tool support, pricing
+      per million tokens (input / output / cache read / cache write),
+      context length, max completion tokens, supported parameters.
+- [ ] Hide models without text output; sort alphabetically by name.
+- [ ] `<dialog>` (modal): text filter on the name (result count announced),
+      one H2 per model containing a button to select it, details below.
+- [ ] Current model shown near the prompt with a "Change model" button.
+
+**Done when**: unit tests for normalisation pass (mock and real fixtures);
+dialog opens with focus inside, Escape closes, focus returns to the opener;
+selection is stored in the conversation settings.
+
+### Step 13 — Generation parameters
+- [ ] Reasoning effort only if the model's `supported_parameters` contains `reasoning`.
+- [ ] Temperature and max tokens: empty = provider default; show model
+      defaults when available, else reasonable suggestions.
+- [ ] Settings stored per conversation; a new conversation inherits the
+      last used settings.
+
+**Done when**: parameters appear/disappear according to the model, are sent
+upstream (checked in the mock's log) and persist per conversation.
+
+### Step 14 — System prompts
+- [ ] `<dialog>`: list of system prompts, select one or "none".
+- [ ] Create / edit / delete (name + content), stored in `system-prompts.json`.
+- [ ] Snapshot in the conversation; "modified" notice + "apply new version"
+      button; choosing another prompt applies from the next turn.
+
+**Done when**: CRUD works by keyboard; editing a prompt shows the notice in
+conversations using it, and applying it updates the snapshot.
+
+### Step 15 — Totals and context
+- [ ] Conversation totals: tokens in / out / cached / reasoning, total cost,
+      models used.
+- [ ] Context size: last request's prompt + completion tokens / model context length.
+- [ ] Computed from stored usage, so kept when reopening the conversation.
+
+**Done when**: totals are correct (unit test) and displayed after each answer
+and on reload.
+
+### Step 16 — Accessibility review
+- [ ] JAWS + Chrome first, then NVDA + Firefox, VoiceOver macOS/iOS,
+      TalkBack: headings navigation, live announcements, dialogs (focus in,
+      Escape, focus return), focus after each action, pagination, sidebar.
+- [ ] Keyboard-only pass, visible focus, contrast, zoom 200 %, mobile width.
+
+**Done when**: the user has tested with JAWS + Chrome and reported issues are fixed.
+
+### Step 17 — Packaging
+- [ ] `README.md` (purpose, install, config, mock, accessibility notes), `LICENSE`.
+
+**Done when**: a fresh clone can be installed and started by following the README.
+
+### Later / optional (not scheduled)
+- File upload (text files inline, images as data URLs for vision models).
+- Automatic title via an LLM request (model + system prompt configurable server-side).
+- Model sorting by price, filtering by modality.
+- Authentication / multi-user (default server key, optional per-user key).
+- Export a conversation (Markdown / JSON).
+- Tools / function calling experiments.
+- `focusOnAnswer` as a per-user preference in the UI.

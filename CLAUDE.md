@@ -1,0 +1,84 @@
+# CLAUDE.md — ChatPlayground
+
+Small accessible web chat application for an OpenAI-compatible Chat
+Completions endpoint. Original request (French): `prompt-initial.md`.
+
+## Start of every session
+
+Read `plan.md` first: its "How to resume work" section, "Current status"
+and "Progress log" tell where the project stands and what to do next.
+Follow its end-of-step procedure (tick boxes, update status and log, record
+decisions here, propose a commit).
+
+## Working rules
+
+- The user is a **screen reader user**. Never use the AskUserQuestion tool:
+  ask questions in plain text. Accessibility is a primary requirement, not a polish step.
+- Talk to the user in **French**; code, comments, `plan.md`, commit messages in **English**.
+- Files are UTF-8.
+- Implement **one step of `plan.md` at a time**; a step is done only when its
+  "Done when" list is verified.
+- **Never read `openrouter.key`** (or any `*.key` file) yourself. The server
+  reads it at runtime; never log it, never send it to the client.
+- **Free quota is limited** (OpenRouter free model: ~50 requests/day, burst
+  and token limits). Use the mock stub server (`npm run mock`, `mock/`) for
+  development; send real requests sparingly, one at a time, short prompts.
+- Shell: Windows; PowerShell is the user's shell, Git Bash available.
+
+## Stack
+
+- Node.js v24 (ES modules), `express`, `ws`, `markdown-it`. Keep dependencies minimal.
+- Client: plain HTML/CSS/vanilla JS, no build step.
+- Tests: `node:test`.
+
+## Test endpoint
+
+- Base URL: `https://openrouter.ai/api/v1/`
+- Model: `openrouter/free` (verify exact id against `/models`)
+- Key file: `openrouter.key` (git-ignored via `*.key`)
+
+## Decisions taken
+
+- **Navigation**: real server-rendered pages with real URLs (`/c/<id>?page=N`);
+  WebSocket only for live work on the current page. Chosen for robustness
+  with every screen reader and for stable URLs.
+- **Requests survive navigation**: in-flight jobs are independent of sockets;
+  a page rendered while its conversation has a pending job shows the waiting
+  state (stop button visible); all sockets subscribed to the conversation are
+  notified when it ends; after reconnection the client resyncs via `hello`.
+- **System prompt**: snapshot copied into the conversation (reproducibility,
+  explicit control over cache invalidation). If the original is edited, the
+  conversation shows a notice with a button to apply the new version.
+  Another prompt can be chosen at any time, effective from the next turn.
+  Each assistant message records the system prompt name in effect.
+- Mock = standalone stub server in `mock/`, no mock code inside `server/`;
+  the app is pointed at it through `baseUrl`.
+- No streaming. ARIA live region only for short status announcements,
+  never for message content.
+- No auto-scroll, no infinite scroll; explicit pagination only.
+- No hacks for one screen reader/browser combination that degrade another.
+  Targets: JAWS, NVDA, VoiceOver, TalkBack; Chrome, Firefox, Edge, Safari;
+  desktop and mobile. User's own setup: JAWS + Chrome.
+- Minimal CSS is required (sighted users too).
+- Model and system prompt choice in native modal `<dialog>` elements.
+- Markdown rendered server-side, raw HTML disabled, headings shifted +2
+  (`#` → H3), capped at H6.
+- Assistant messages stored as returned (`choices[0].message`) and re-sent
+  unchanged; our metadata (date, usage, cost, model…) is stripped upstream.
+- Error messages are displayed, never stored.
+- Stop or error: the unanswered user message is removed and its text put back in the textarea.
+- Future tools: consecutive same-role messages possible; group for display, keep separate in storage.
+- Conversation UUID (created at first message) doubles as session id for prompt caching.
+- Settings stored per conversation; a new conversation inherits the last used ones.
+- Title = first words of the first message (later: optional LLM-generated title, configured server-side).
+- Reasoning shown in a collapsed `<details>`, server option `showReasoning`.
+- Focus on answer: server option `focusOnAnswer` = `always` | `auto` | `never`.
+  `auto` focuses the answer H2 (`tabindex="-1"`) unless focus is in the
+  prompt textarea or in an open dialog.
+- Pagination counts user and assistant messages separately (20 = 10 exchanges);
+  a conversation opens on its last page.
+- Model actually used shown with token/cost stats, per message and in totals.
+- Storage: flat JSON files behind a storage module (SQLite possible later).
+- All UI strings in `locales/*.json` (en, fr); no hard-coded UI text.
+- Server binds to 127.0.0.1 by default; no authentication for now.
+- README + LICENSE planned (last step).
