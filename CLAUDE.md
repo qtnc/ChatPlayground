@@ -82,3 +82,7 @@ decisions here, propose a commit).
 - All UI strings in `locales/*.json` (en, fr); no hard-coded UI text.
 - Server binds to 127.0.0.1 by default; no authentication for now.
 - README + LICENSE planned (last step).
+- `apiKeyFile` set to `""` or `null` means no key (no Authorization header), e.g. for the mock stub.
+- Configuration: `config.json` (git-ignored) copied from `config.example.json`;
+  every new option must be added to `DEFAULTS` in `server/config.js`, to
+  its validation, and to `config.example.json`.

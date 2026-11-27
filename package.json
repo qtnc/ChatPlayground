@@ -1,0 +1,21 @@
+{
+  "name": "chatplayground",
+  "version": "0.1.0",
+  "description": "Small accessible web chat application for OpenAI-compatible Chat Completions endpoints",
+  "private": true,
+  "type": "module",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "markdown-it": "^15.0.3",
+    "ws": "^8.23.0"
+  }
+}

@@ -34,13 +34,24 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 1 — Project skeleton.**
-- All design decisions are taken (see `CLAUDE.md`). No code written yet.
+- **Next step: Step 2 — Mock stub server.**
+- Step 1 done: server skeleton, config loader, WebSocket ping/pong, tests.
 
 ## Progress log
 
 - 2026-11-27 — Planning: requirements discussed, decisions recorded in
   `CLAUDE.md`, plan written. No code yet.
+- 2026-11-27 — Step 1 done. Express 5.3, ws 8.23, markdown-it 15.0.
+  `server/config.js` exports `loadConfig({rootDir, configPath})` →
+  `{config, getApiKey}` (key kept out of the frozen config object; `baseUrl`
+  normalised with a trailing slash; `dataDir` resolved to an absolute path;
+  unknown keys only warned). `apiKeyFile` may be `""`/`null` (no
+  Authorization header, for the mock). WebSocket path is `/ws`; protocol
+  replies `fail {error: invalid_json | unknown_type | internal_error}`.
+  `ws` re-emits HTTP server errors, hence an empty `wss.on('error')`
+  listener (port-in-use is reported by index.js). A local `config.json` was
+  copied from the example (git-ignored). Deviation: `mock` npm script moved
+  to step 2. Test command: `npm test` (`node --test "test/**/*.test.js"`).
 
 ---
 
@@ -222,14 +233,14 @@ Each step lists its tasks and a **Done when** list that must be verified
 before ticking it.
 
 ### Step 1 — Project skeleton
-- [ ] `npm init`, `"type": "module"`, scripts `start`, `dev` (`node --watch`),
-      `mock` (start the stub), `test`.
-- [ ] Install `express`, `ws`, `markdown-it`.
-- [ ] `config.example.json`, `server/config.js` (defaults, validation, clear
+- [x] `npm init`, `"type": "module"`, scripts `start`, `dev` (`node --watch`),
+      `test` (the `mock` script is added in step 2 together with the stub).
+- [x] Install `express`, `ws`, `markdown-it`.
+- [x] `config.example.json`, `server/config.js` (defaults, validation, clear
       error if the key file is missing; key never printed).
-- [ ] Extend `.gitignore`: `node_modules/`, `data/`, `config.json`.
-- [ ] `server/index.js`: Express serves `public/` and a placeholder page;
-      WebSocket server on the same port answering a `ping` with `pong`.
+- [x] Extend `.gitignore`: `node_modules/`, `data/`, `config.json` (done in the initial commit).
+- [x] `server/index.js`: Express serves `public/` and a placeholder page;
+      WebSocket server on the same port (path `/ws`) answering a `ping` with `pong`.
 
 **Done when**: `npm start` starts the server on 127.0.0.1:3000, the
 placeholder page loads, a WebSocket ping/pong works, `npm test` runs (even
