@@ -25,6 +25,15 @@ decisions here, propose a commit).
   development; send real requests sparingly, one at a time, short prompts.
 - Shell: Windows; PowerShell is the user's shell, Git Bash available.
 
+## Running with the mock
+
+- Terminal 1: `npm run mock` (stub on http://127.0.0.1:3001/v1/).
+- Terminal 2: `npm run dev:mock` (app with `config.mock.json`, data in `data-mock/`).
+- Keywords in a prompt trigger behaviours (`#slow`, `#timeout`, `#error429`,
+  `#reasoning`, `#long`…): full list at the top of `mock/server.js`.
+- Real response shapes: `mock/fixtures/*.real.json`; refresh with
+  `tools/capture-fixtures.js` (the `chat` command uses quota).
+
 ## Stack
 
 - Node.js v24 (ES modules), `express`, `ws`, `markdown-it`. Keep dependencies minimal.

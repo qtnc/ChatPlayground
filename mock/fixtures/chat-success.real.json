@@ -1,0 +1,71 @@
+{
+  "request": {
+    "model": "openrouter/free",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a concise assistant."
+      },
+      {
+        "role": "user",
+        "content": "Reply in Markdown: a level-1 heading \"Test\", then a list of two fruits. Nothing else."
+      }
+    ],
+    "max_tokens": 1000
+  },
+  "status": 200,
+  "body": {
+    "id": "gen-1795761890-C23VQ2fRvLTqsyxB3bzx",
+    "object": "chat.completion",
+    "created": 1795761890,
+    "model": "liquid/lfm-3-1.7b:free",
+    "provider": "Liquid",
+    "system_fingerprint": null,
+    "service_tier": null,
+    "choices": [
+      {
+        "index": 0,
+        "logprobs": null,
+        "finish_reason": "stop",
+        "native_finish_reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": "# Test\n\n- Apple\n- Banana",
+          "refusal": null,
+          "reasoning": "We need to reply in Markdown. The user asks: \"Reply in Markdown: a level-1 heading 'Test', then a list of two fruits. Nothing else.\" So we should output exactly:\n\n# Test\n\n- Apple\n- Banana\n\nOr something like that. Level-1 heading is \"#\". Then a list of two fruits. No other text.\n\nLet's craft it precisely. Use markdown syntax. Ensure no extra content. I'll do:\n\n# Test\n\n- Apple\n- Banana\n\nThat's it. Should there be spaces? Typically a list with hyphens. That's fine.",
+          "reasoning_details": [
+            {
+              "type": "reasoning.text",
+              "text": "We need to reply in Markdown. The user asks: \"Reply in Markdown: a level-1 heading 'Test', then a list of two fruits. Nothing else.\" So we should output exactly:\n\n# Test\n\n- Apple\n- Banana\n\nOr something like that. Level-1 heading is \"#\". Then a list of two fruits. No other text.\n\nLet's craft it precisely. Use markdown syntax. Ensure no extra content. I'll do:\n\n# Test\n\n- Apple\n- Banana\n\nThat's it. Should there be spaces? Typically a list with hyphens. That's fine.",
+              "format": "unknown",
+              "index": 0
+            }
+          ]
+        }
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 43,
+      "completion_tokens": 134,
+      "total_tokens": 177,
+      "cost": 0,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0,
+        "upstream_inference_prompt_cost": 0,
+        "upstream_inference_completions_cost": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 124,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    }
+  }
+}

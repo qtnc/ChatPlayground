@@ -1,0 +1,23 @@
+{
+  "request": {
+    "model": "nonexistent/model-xyz",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a concise assistant."
+      },
+      {
+        "role": "user",
+        "content": "Reply in Markdown: a level-1 heading \"Test\", then a list of two fruits. Nothing else."
+      }
+    ],
+    "max_tokens": 1000
+  },
+  "status": 400,
+  "body": {
+    "error": {
+      "message": "nonexistent/model-xyz is not a valid model ID",
+      "code": 400
+    }
+  }
+}

@@ -2,6 +2,7 @@
 
 import http from 'node:http';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 import express from 'express';
 import { loadConfig, ConfigError, ROOT_DIR } from './config.js';
 import { setupWebSocket } from './ws.js';
@@ -25,9 +26,11 @@ function createApp() {
 }
 
 function main() {
+  // --config <file> selects another configuration file (e.g. config.mock.json).
+  const { values: args } = parseArgs({ options: { config: { type: 'string' } } });
   let config;
   try {
-    ({ config } = loadConfig());
+    ({ config } = loadConfig({ configPath: args.config }));
   } catch (err) {
     if (err instanceof ConfigError) {
       console.error(`Configuration error: ${err.message}`);

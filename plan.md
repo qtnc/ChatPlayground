@@ -34,8 +34,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 2 — Mock stub server.**
-- Step 1 done: server skeleton, config loader, WebSocket ping/pong, tests.
+- **Next step: Step 3 — Internationalisation.**
+- Steps 1–2 done: server skeleton, config loader, WebSocket ping/pong,
+  mock stub server with real fixtures, tests (16 passing).
 
 ## Progress log
 
@@ -52,6 +53,40 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
   listener (port-in-use is reported by index.js). A local `config.json` was
   copied from the example (git-ignored). Deviation: `mock` npm script moved
   to step 2. Test command: `npm test` (`node --test "test/**/*.test.js"`).
+- 2026-11-27 — Step 2 done. Real quota used: 1 chat request (plus 1
+  request with an invalid model id to capture the error shape).
+  - `tools/capture-fixtures.js models|chat [model]` captures real
+    responses (key read via `server/config.js`, never saved). Full models
+    list saved as `mock/fixtures/models-full.local.json` (git-ignored via
+    `*.local.json`, 1.3 MB, 441 models); trimmed copy
+    `mock/fixtures/models.json` (8 real models + synthetic
+    `mock/image-only`, since no real model lacks text output).
+  - Real findings (important for later steps):
+    - chat: `response.model` differs from the requested model with
+      `openrouter/free` (router); `message` has `reasoning` (string) and
+      `reasoning_details` (array) to be re-sent as-is; `usage` has `cost`,
+      `prompt_tokens_details.cached_tokens` / `cache_write_tokens`,
+      `completion_tokens_details.reasoning_tokens`, `cost_details`.
+    - error: `{"error": {"message", "code", "metadata"?}}`; the real body
+      also had a `user_id` (stripped from the fixture). OpenRouter may also
+      return an error inside an HTTP 200 body.
+    - models: `pricing` values are strings in USD **per token**
+      (`prompt`, `completion`, `input_cache_read`, `input_cache_write`,
+      `internal_reasoning`, `image`, `audio`, … and `overrides` for long
+      prompts); `architecture.input_modalities` / `output_modalities`;
+      `supported_parameters`; `default_parameters` (temperature, top_p,
+      frequency_penalty, often null); `top_provider.max_completion_tokens`;
+      optional `reasoning` object `{mandatory, default_enabled,
+      supported_efforts, default_effort}` (use it in step 13);
+      `context_length`; top-level `total_count` and `links.next`.
+  - Mock: `createMockServer()` exported for tests; when run directly:
+    `--port --delay --slow --verbose`. Every request is logged with its
+    parameters (to check what the app sends). Cache simulated per
+    `session_id`/`user`; cost > 0 only for non-free model ids.
+  - App side: `server/index.js` accepts `--config <file>`; committed
+    `config.mock.json` (baseUrl → mock, no key, `dataDir: data-mock`,
+    git-ignored). Scripts: `npm run mock`, `npm run start:mock`,
+    `npm run dev:mock`.
 
 ---
 
@@ -247,16 +282,16 @@ placeholder page loads, a WebSocket ping/pong works, `npm test` runs (even
 with a single trivial test), a missing config/key gives a clear message.
 
 ### Step 2 — Mock stub server
-- [ ] `mock/server.js`: standalone HTTP server (port 3001 by default),
+- [x] `mock/server.js`: standalone HTTP server (port 3001 by default),
       no import from `server/`.
-- [ ] `POST /v1/chat/completions`: canned Markdown answers (headings, lists,
+- [x] `POST /v1/chat/completions`: canned Markdown answers (headings, lists,
       code, links, long text), realistic `usage` (incl. cached and reasoning
       tokens, cost), optional `reasoning` field, configurable delay (to test
       stop and navigation during a request), simulated errors triggered by
-      keywords in the prompt (`#error429`, `#error500`, `#timeout`, `#slow`).
-- [ ] `GET /v1/models`: fixture list (a few models with various modalities,
+      keywords in the prompt (full list in the header of `mock/server.js`).
+- [x] `GET /v1/models`: fixture list (a few models with various modalities,
       pricing, supported parameters, one without text output).
-- [ ] **One** real request to `openrouter/free` and one to `/models` to
+- [x] **One** real request to `openrouter/free` and one to `/models` to
       capture the real response shapes; saved under `mock/fixtures/`
       (no secret; the models list may be trimmed). Make the stub faithful
       to them.

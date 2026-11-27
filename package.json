@@ -10,7 +10,10 @@
   },
   "scripts": {
     "start": "node server/index.js",
+    "start:mock": "node server/index.js --config config.mock.json",
     "dev": "node --watch server/index.js",
+    "dev:mock": "node --watch server/index.js --config config.mock.json",
+    "mock": "node mock/server.js",
     "test": "node --test \"test/**/*.test.js\""
   },
   "dependencies": {
