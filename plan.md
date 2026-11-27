@@ -34,11 +34,12 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 5 — LLM client and jobs.**
-- Steps 1–4 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 6 — Page layout.**
+- Steps 1–5 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
-  HTML template helpers, JSON file storage, pagination helper,
-  tests (35 passing).
+  HTML template helpers, JSON file storage, pagination helper, LLM client,
+  job manager, tests (44 passing). `llm` and `jobs` are not wired into
+  `server/index.js` yet (done in steps 7–8).
 
 ## Progress log
 
@@ -133,6 +134,36 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
   - Found literal BOM characters where `﻿` escapes were written (in
     4 files); fixed, and added `test/sources.test.js`, which fails on
     invisible special characters in sources.
+- 2026-11-27 — Step 5 done. No real request used.
+  - OpenRouter docs: `session_id` (body, max 256 chars; or `x-session-id`
+    header) is the sticky routing key for prompt caching; with router models
+    (`openrouter/free`, auto) it also pins the model for the conversation.
+    We send the conversation UUID as `session_id`.
+  - `server/llm.js`: `createLlmClient({config, getApiKey, fetchImpl?,
+    timeoutMs?})` → `{complete(request, signal)}`; request =
+    `{model, messages (stored format), systemPrompt, settings:
+    {temperature, maxTokens, reasoningEffort}, sessionId, pricing?}`.
+    Result: `{id, model, provider, message (raw choices[0].message),
+    finishReason, usage (raw), cost, durationMs}`.
+    Errors: `LlmError {kind: http | provider | network | timeout | aborted
+    | invalid_response, message, status, details, durationMs}` (`toJSON()`
+    for sending to the client; the key never appears in it).
+  - Body: `config.extraBody` is the base, explicit request fields win;
+    null settings are omitted (provider defaults); reasoning effort →
+    `reasoning: {effort}`, merged with any `reasoning` from extraBody.
+  - Stored → upstream: `m.raw ?? {role, content}` (`toUpstreamMessages`);
+    blank system prompt omitted.
+  - Helpers for display (steps 9, 15): `normalizeUsage(usage)` →
+    `{promptTokens, completionTokens, totalTokens, cachedTokens,
+    cacheWriteTokens, reasoningTokens, cost}` (nulls when unknown);
+    `computeCost(usage, pricing)` (pricing = OpenRouter per-token strings).
+  - `server/jobs.js`: `JobManager` (EventEmitter): `start(id, task(signal))`
+    (throws `JobBusyError` if pending; returned promise resolves with the
+    end payload, never rejects), `stop(id)`, `isPending(id)`,
+    `startedAt(id)`, `stopAll()`; events `start {conversationId}` and
+    `end {conversationId, status: done|error|stopped, result?, error?}`.
+    A job aborted by `stop()` always ends as `stopped`. Jobs are generic:
+    storing/removing messages belongs to the chat logic of step 8.
 
 ---
 
@@ -366,13 +397,13 @@ unit tests for detection and interpolation pass.
 and index rebuild after restart.
 
 ### Step 5 — LLM client and jobs
-- [ ] `server/llm.js`: build request (model, messages, system prompt,
+- [x] `server/llm.js`: build request (model, messages, system prompt,
       temperature, max_tokens, reasoning, session id, `extraBody`), POST
       `{baseUrl}chat/completions`, abort support, timeout.
-- [ ] Extract usage: prompt / completion / cached / reasoning tokens, cost
+- [x] Extract usage: prompt / completion / cached / reasoning tokens, cost
       (from `usage.cost` if returned, else computed from model pricing).
-- [ ] Detailed error objects (HTTP status, provider error body, network error).
-- [ ] `server/jobs.js`: one in-flight request per conversation, independent
+- [x] Detailed error objects (HTTP status, provider error body, network error).
+- [x] `server/jobs.js`: one in-flight request per conversation, independent
       of sockets, event emitter notifying completion / error / stop.
 
 **Done when**: tests against the mock stub pass for success, abort, timeout
