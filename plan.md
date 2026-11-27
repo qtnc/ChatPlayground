@@ -34,15 +34,16 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 12 — Model choice dialog.**
-- Steps 1–11 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 13 — Generation parameters.**
+- Steps 1–12 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
   WebSocket client with reconnection, subscriptions + hello/state,
   sending / answer / stop / errors / catch-up, Markdown rendering, message
   dates, stats and reasoning, message and conversation pagination,
-  conversation rename / delete, tests (89 passing).
+  conversation rename / delete, models list and model choice, tests
+  (101 passing).
 
 ## Progress log
 
@@ -479,6 +480,88 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     back on a conversation page (same URL), collapsed sidebar → main full
     width.
 
+- 2026-11-27 — Step 12 done. No real request used (models fetched from
+  the mock only).
+  - `server/models.js`: `pricePerMillion()` (string USD/token → number per
+    million, `toPrecision(12)` against float noise; negative "-1" router
+    prices → null), `normalizeModel()` → `{id, name, description,
+    inputModalities, outputModalities, tools, pricing {input, output,
+    cacheRead, cacheWrite}, variablePricing, contextLength,
+    maxCompletionTokens, supportedParameters, defaultParameters,
+    reasoning}` (step 13 uses the last three), `normalizeModels()` (text
+    output only, sorted by name, case-insensitive, numeric).
+    `createModels({config, storage, getApiKey, fetchImpl, now})` →
+    `{nameOf(id) (sync, from memory, id if unknown), list(), get(id),
+    refresh()}`: memory → storage cache `{fetchedAt, data (raw)}` → fetch
+    (`extraHeaders` + key, 30 s timeout); stale after `modelsRefreshHours`;
+    a failed fetch keeps the old cache and retries after 5 minutes; no
+    list at all → `[]`. Concurrent loads share one promise. `index.js`
+    creates it and loads it in the background at startup (pages never wait
+    for the network: they use `nameOf`).
+  - `chat.updateSettings(conversationId|null, patch, extra)` (under the
+    lock; also saved as last settings; `null` = settings of the next new
+    conversation; push `settings {conversationId, settings, ...extra}`)
+    and `chat.newConversationSettings()`. Step 13 should reuse them.
+  - Routes: `GET /c/:id/model` and `GET /model` (new conversation) = model
+    page without JavaScript (H1, one H2 per model); `?fragment=1` returns
+    only the list (H3) for the dialog. `POST` same URLs `{model}`: only a
+    listed model or `config.defaultModel`; JSON `{ok, model, modelName}` /
+    `{error: unknown_model | not_found}` or 303 to `return`.
+  - `server/views/models.js`: `modelList()` (one form; each model =
+    `div.model-item[data-search]` with a heading holding
+    `<button name="model" value=id>`, "(current model)" after it, then a
+    `ul.model-details`: id, input, output, tools, prices per million
+    tokens / free / variable, context, max output, parameters),
+    `modelLine()` (near the prompt, inside the prompt form after the
+    buttons: "Model: <strong>name</strong>" + link "Change model"),
+    `modelPageBody()`, `modelDialog()` (in `layout()` when the page has
+    the prompt: H2, filter `input[type=search]`, `#model-count`
+    `role="status"`, Cancel, list container).
+  - `app.js` `setupModelChoice()`: plain click on the link → dialog, list
+    fetched each time it opens ("Loading…" in the count), focus in the
+    filter; filter on name + id, count written 400 ms after typing stops;
+    Enter in the filter does nothing; selecting → POST, name updated,
+    dialog closed, focus back on the link, "Model selected: X" announced
+    (page live region, after closing); errors in the dialog status;
+    Escape/Cancel → focus back on the link. `settings` pushes update the
+    name in other tabs; the first message updates the link to the new
+    conversation.
+  - Tests: `test/models.test.js` (normalisation with the mock fixture and,
+    when present, the real `models-full.local.json`; cache, restart,
+    stale refresh, fetch failure; page, fragment, selection, push, new
+    conversation inherits the model). The landmark test counts live
+    regions outside dialogs only.
+  - Checked in the browser pane with the mock, by keyboard: link → dialog
+    (focus in the filter, "8 modèles"), "gem" → "2 modèles", selection
+    (focus back on the link, announcement, current marker on reopening),
+    Escape; next message sent with the chosen model (mock log).
+
+- 2026-11-27 — Step 12 revised after user feedback. No real request used.
+  - Near the prompt, a single link "Model: <name>" (`#change-model-link`,
+    name in `#current-model-name`) instead of a text + "Change model".
+  - Modal dialogs have an H1 title (the page behind is inert), so the
+    models are H2 in the dialog as in the page; the rename and delete
+    dialogs got H1 titles too. The landmark test now checks one H1
+    outside dialogs and one H1 (no H2 title) per dialog.
+  - Details: "Input capabilities: text, image" and "Output capabilities:
+    text, tool calls" replace the input / output / tools lines. Each model
+    shows its description (Markdown from /models, rendered like messages;
+    OpenRouter truncates it with "...") and links when present: "Provider
+    details (JSON)" (`links.details`, resolved against `baseUrl`, http(s)
+    only) and "Hugging Face page" (`hugging_face_id`). `normalizeModel`
+    gained `detailsUrl` and `huggingFaceUrl` (`normalizeModels(response,
+    {baseUrl})`).
+  - Number format: a web page cannot read the OS regional settings, and
+    CLDR fr-CH (1'050'000,5) differs from Windows fr-CH. New config option
+    `numberLocale` (null = format locale from the browser; e.g. "de-CH" →
+    1'050'000.5), validated with `Intl.getCanonicalLocales`, set on
+    `req.numberLocale` / socket ctx; `numberLocale(ctx)` and
+    `formatNumber(ctx, n)` exported from `views/messages.js` are used for
+    every number and cost (dates unchanged).
+  - Checked in the browser pane with the mock: link name, dialog headings
+    H1/H2, capabilities, description, details link, Escape back on the
+    link.
+
 ---
 
 ## 0. Architecture overview
@@ -809,16 +892,16 @@ in `config.json`, both paginations work and hide when unnecessary.
 after each action and a live-region confirmation.
 
 ### Step 12 — Model choice dialog
-- [ ] `server/models.js`: fetch `{baseUrl}models`, store raw JSON + fetch
+- [x] `server/models.js`: fetch `{baseUrl}models`, store raw JSON + fetch
       date, refresh after `modelsRefreshHours`, survive restart; fallback to
       cache if fetch fails.
-- [ ] Normalise: name, id, input/output modalities, tool support, pricing
+- [x] Normalise: name, id, input/output modalities, tool support, pricing
       per million tokens (input / output / cache read / cache write),
       context length, max completion tokens, supported parameters.
-- [ ] Hide models without text output; sort alphabetically by name.
-- [ ] `<dialog>` (modal): text filter on the name (result count announced),
-      one H2 per model containing a button to select it, details below.
-- [ ] Current model shown near the prompt with a "Change model" button.
+- [x] Hide models without text output; sort alphabetically by name.
+- [x] `<dialog>` (modal): text filter on the name (result count announced),
+      one heading per model containing a button to select it, details below.
+- [x] Current model shown near the prompt with a "Change model" link.
 
 **Done when**: unit tests for normalisation pass (mock and real fixtures);
 dialog opens with focus inside, Escape closes, focus returns to the opener;

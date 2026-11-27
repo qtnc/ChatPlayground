@@ -45,11 +45,18 @@ test('clear errors', () => {
     [{ apiKeyFile: 'test.key', baseUrl: 'ftp://x' }, /http or https/],
     [{ apiKeyFile: 'test.key', focusOnAnswer: 'sometimes' }, /"focusOnAnswer"/],
     [{ apiKeyFile: 'test.key', extraBody: [] }, /"extraBody"/],
+    [{ apiKeyFile: 'test.key', numberLocale: 'not a locale!' }, /"numberLocale"/],
+    [{ apiKeyFile: 'test.key', numberLocale: 12 }, /"numberLocale"/],
   ];
   for (const [config, pattern] of cases) {
     const dir = tempProject(config);
     assert.throws(() => loadConfig({ rootDir: dir }), (err) => err instanceof ConfigError && pattern.test(err.message));
   }
+});
+
+test('numberLocale: null by default, a language tag when set', () => {
+  assert.equal(loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key' }) }).config.numberLocale, null);
+  assert.equal(loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key', numberLocale: 'de-CH' }) }).config.numberLocale, 'de-CH');
 });
 
 test('empty key file is an error', () => {

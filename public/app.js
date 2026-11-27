@@ -414,6 +414,9 @@
       history.replaceState(null, '', url);
       if (heading) heading.textContent = reply.title;
       document.title = reply.documentTitle;
+      // The model choice now applies to this conversation.
+      const modelLink = document.getElementById('change-model-link');
+      if (modelLink) modelLink.href = `/c/${conversationId}/model?return=${encodeURIComponent(url)}`;
       // Language links come back to the new URL.
       for (const link of document.querySelectorAll('.language-menu a')) {
         const target = new URL(link.href);
@@ -851,6 +854,125 @@
     });
   }
 
+  // ---- Model choice: the "Change model" link opens a modal dialog whose
+  // list is rendered by the server (fragment of the model page) each time it
+  // opens. The filter hides models whose name or id does not contain the
+  // text; the result count is announced by a status element inside the
+  // dialog (the page's live region is inert behind a modal dialog).
+
+  const FILTER_ANNOUNCE_DELAY_MS = 400;
+
+  function setupModelChoice(main, connection) {
+    const dialog = document.getElementById('model-dialog');
+    const filter = document.getElementById('model-filter');
+    const count = document.getElementById('model-count');
+    const listEl = document.getElementById('model-dialog-list');
+    const nameEl = document.getElementById('current-model-name');
+    if (!dialog || typeof dialog.showModal !== 'function' || !filter || !count || !listEl) return;
+    let opener = null;
+    let countTimer = null;
+    let loadId = 0;
+
+    function countText(n) {
+      if (n === 0) return t('modelCountZero');
+      if (n === 1) return t('modelCountOne');
+      return t('modelCountOther', { n });
+    }
+
+    function applyFilter(announceLater) {
+      const query = filter.value.trim().toLowerCase();
+      let visible = 0;
+      for (const item of listEl.querySelectorAll('.model-item')) {
+        const match = !query || (item.dataset.search ?? '').includes(query);
+        item.hidden = !match;
+        if (match) visible++;
+      }
+      clearTimeout(countTimer);
+      // While typing, the count is announced once the typing pauses.
+      if (announceLater) countTimer = setTimeout(() => { count.textContent = countText(visible); }, FILTER_ANNOUNCE_DELAY_MS);
+      else count.textContent = countText(visible);
+    }
+
+    function close() {
+      clearTimeout(countTimer);
+      loadId++; // a list still loading is ignored
+      if (dialog.open) dialog.close();
+      const target = opener;
+      opener = null;
+      target?.focus();
+    }
+
+    async function open(link) {
+      opener = link;
+      filter.value = '';
+      listEl.replaceChildren();
+      count.textContent = t('loading');
+      dialog.showModal();
+      filter.focus();
+      const id = ++loadId;
+      try {
+        const url = new URL(link.href);
+        url.searchParams.set('fragment', '1');
+        const response = await fetch(url, { headers: { Accept: 'text/html' } });
+        if (!response.ok) throw new Error(String(response.status));
+        const markup = await response.text();
+        if (id !== loadId) return;
+        listEl.innerHTML = markup;
+        applyFilter(false);
+      } catch {
+        if (id === loadId) count.textContent = t('modelListFailed');
+      }
+    }
+
+    filter.addEventListener('input', () => applyFilter(true));
+    // Enter in the filter must not submit anything.
+    filter.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
+    dialog.querySelector('.dialog-cancel')?.addEventListener('click', close);
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close();
+    });
+
+    let selecting = false;
+    listEl.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.target;
+      const model = event.submitter?.value;
+      if (!model || selecting) return;
+      selecting = true;
+      try {
+        const response = await fetch(form.action, {
+          method: 'POST',
+          headers: { Accept: 'application/json' },
+          body: new URLSearchParams({ model }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) throw new Error(data.error || 'failed');
+        if (nameEl) nameEl.textContent = data.modelName;
+        close();
+        announce(t('modelSelected', { name: data.modelName }));
+      } catch {
+        count.textContent = t('modelFailed');
+      } finally {
+        selecting = false;
+      }
+    });
+
+    document.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('#change-model-link');
+      if (!link) return;
+      event.preventDefault();
+      open(link);
+    });
+
+    // Model changed in another tab of the same conversation.
+    connection?.on('settings', (msg) => {
+      if (msg.conversationId !== (main.getAttribute('data-conversation-id') || null)) return;
+      if (nameEl && msg.modelName) nameEl.textContent = msg.modelName;
+    });
+  }
+
   setupSidebar();
   setupCopyButtons();
 
@@ -863,6 +985,7 @@
     setupChat(connection, main);
   }
   setupConversationOptions(main, connection);
+  if (main) setupModelChoice(main, connection);
   announceFlash();
 
   window.ChatPlayground = { t, announce, connection };

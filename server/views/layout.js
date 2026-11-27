@@ -6,6 +6,7 @@
 import { html, jsonForScript } from './html.js';
 import { renderPagination, buildUrl } from './pagination.js';
 import { formatDate } from './messages.js';
+import { modelDialog } from './models.js';
 
 /**
  * Language menu, built like the conversation options: <details> whose
@@ -84,7 +85,7 @@ export function sidebarItem(ctx, c, { current = false, cpage = 1, returnUrl = '/
  */
 export function optionDialogs(ctx) {
   return html`<dialog id="rename-dialog" class="confirm-dialog" aria-labelledby="rename-dialog-heading">
-<h2 id="rename-dialog-heading">${ctx.t('rename.title')}</h2>
+<h1 id="rename-dialog-heading">${ctx.t('rename.title')}</h1>
 <form id="rename-dialog-form" method="post" action="" novalidate>
 <label for="rename-dialog-title">${ctx.t('rename.label')}</label>
 <input type="text" id="rename-dialog-title" name="title" maxlength="200" autocomplete="off" autofocus>
@@ -96,7 +97,7 @@ export function optionDialogs(ctx) {
 </form>
 </dialog>
 <dialog id="delete-dialog" class="confirm-dialog" aria-labelledby="delete-dialog-heading" aria-describedby="delete-dialog-text">
-<h2 id="delete-dialog-heading">${ctx.t('delete.title')}</h2>
+<h1 id="delete-dialog-heading">${ctx.t('delete.title')}</h1>
 <p id="delete-dialog-text"></p>
 <form method="dialog" class="dialog-actions">
 <button type="submit" value="confirm">${ctx.t('delete.confirm')}</button>
@@ -172,6 +173,7 @@ ${body}
 <div id="live-status" class="live-status" role="status"></div>
 </main>
 ${sidebarHtml ? optionDialogs(req) : ''}
+${hasPrompt ? modelDialog(req) : ''}
 </div>
 </body>
 </html>

@@ -161,3 +161,19 @@ decisions here, propose a commit).
   pending request. Other tabs are notified with `renamed` / `deleted`.
 - Announcements meant for the next page (e.g. after deleting the current
   conversation) go through the sessionStorage flash of app.js.
+- Model choice: a single link "Model: name" near the prompt opens a modal
+  dialog (filter + count + one H2 per model with a select button, then
+  description, details "Input/Output capabilities", prices…, links),
+  without JavaScript a model page. The list HTML is
+  rendered by the server and fetched when the dialog opens (`?fragment=1`),
+  never embedded in every page. Only listed models (or `defaultModel`) can
+  be chosen. A choice is stored in the conversation settings and as last
+  settings (the next new conversation inherits it); on the new
+  conversation page it only sets the last settings.
+- Inside a modal dialog, announcements go to a status/alert element of the
+  dialog itself (the page live region is inert behind it).
+- Modal dialogs are titled with an H1 (the page behind is inert); their
+  content headings start at H2.
+- Numbers and costs use `numberLocale(ctx)`: config `numberLocale` when set
+  (the OS regional settings are not readable from a page), else the
+  browser's format locale.

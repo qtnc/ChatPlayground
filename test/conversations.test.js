@@ -105,7 +105,7 @@ test('sidebar items carry their options (three links) and the page has the dialo
   }
   assert.ok(!body.includes('rename-form'), 'no inline form');
   assert.ok(body.includes('<summary>Options for “First &lt;one&gt;”</summary>'), 'summary names the conversation, escaped');
-  assert.match(body, /<dialog id="rename-dialog" class="confirm-dialog" aria-labelledby="rename-dialog-heading">\s*<h2 id="rename-dialog-heading">Rename conversation<\/h2>/);
+  assert.match(body, /<dialog id="rename-dialog" class="confirm-dialog" aria-labelledby="rename-dialog-heading">\s*<h1 id="rename-dialog-heading">Rename conversation<\/h1>/);
   assert.match(body, /<label for="rename-dialog-title">New title<\/label>\s*<input type="text" id="rename-dialog-title" name="title" maxlength="200" autocomplete="off" autofocus>/);
   assert.match(body, /<p id="rename-dialog-error" class="field-error" role="alert" hidden><\/p>/);
   assert.match(body, /<dialog id="delete-dialog" class="confirm-dialog" aria-labelledby="delete-dialog-heading" aria-describedby="delete-dialog-text">/);

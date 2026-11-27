@@ -103,9 +103,14 @@ export function formatDate(ctx, iso) {
   }).format(date);
 }
 
-const numberLocale = (ctx) => ctx.formatLocale ?? ctx.locale;
+/**
+ * Locale for numbers and costs: config.numberLocale when set (ctx.numberLocale;
+ * a web page cannot read the operating system's regional settings, and the
+ * CLDR format of e.g. fr-CH differs from Windows'), else the format locale.
+ */
+export const numberLocale = (ctx) => ctx.numberLocale || ctx.formatLocale || ctx.locale;
 
-function formatNumber(ctx, n) {
+export function formatNumber(ctx, n) {
   return new Intl.NumberFormat(numberLocale(ctx)).format(n);
 }
 

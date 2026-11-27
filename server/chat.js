@@ -274,6 +274,44 @@ export function createChat({ config, storage, jobs, llm, notify }) {
     });
   }
 
+  /**
+   * Change settings (e.g. {model}) of a conversation, or of the next new
+   * conversation when conversationId is null. Either way they become the
+   * last used settings, inherited by new conversations. Effective from the
+   * next request (a pending one is not affected). Subscribers get
+   * `settings {conversationId, settings, ...extra}`.
+   * @param {string|null} conversationId
+   * @param {object} patch validated by the caller
+   * @param {object} [extra] fields added to the push (e.g. modelName)
+   * @returns {Promise<object>} the new settings
+   * @throws {ChatError} invalid_request | not_found
+   */
+  async function updateSettings(conversationId, patch, extra = {}) {
+    if (conversationId !== null && typeof conversationId !== 'string') throw new ChatError('invalid_request');
+    if (!patch || typeof patch !== 'object') throw new ChatError('invalid_request');
+    if (conversationId === null) {
+      const settings = { ...defaultSettings(config), ...((await storage.getLastSettings()) ?? {}), ...patch };
+      await storage.saveLastSettings(settings);
+      return settings;
+    }
+    return withLock(conversationId, async () => {
+      const conversation = await storage.getConversation(conversationId);
+      if (!conversation) throw new ChatError('not_found');
+      conversation.settings = { ...defaultSettings(config), ...(conversation.settings ?? {}), ...patch };
+      await storage.saveConversation(conversation);
+      await storage.saveLastSettings(conversation.settings);
+      notify(conversationId, () => ({ type: 'settings', conversationId, settings: conversation.settings, ...extra }));
+      return conversation.settings;
+    });
+  }
+
+  /** Settings shown on the new conversation page (what send() will use). */
+  async function newConversationSettings() {
+    const settings = { ...defaultSettings(config), ...((await storage.getLastSettings()) ?? {}) };
+    if (!settings.model) settings.model = config.defaultModel;
+    return settings;
+  }
+
   /** Stop every job and wait until stop handling (message removal) is done. */
   async function shutdown(timeoutMs = 3000) {
     jobs.stopAll();
@@ -283,5 +321,5 @@ export function createChat({ config, storage, jobs, llm, notify }) {
     ]);
   }
 
-  return { send, stop, rename, remove, messagesFrom, loadForDisplay, shutdown };
+  return { send, stop, rename, remove, updateSettings, newConversationSettings, messagesFrom, loadForDisplay, shutdown };
 }

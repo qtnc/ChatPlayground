@@ -16,5 +16,6 @@
   "dataDir": "data",
   "showReasoning": true,
   "focusOnAnswer": "auto",
-  "titleWords": 8
+  "titleWords": 8,
+  "numberLocale": null
 }

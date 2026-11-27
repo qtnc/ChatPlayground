@@ -9,6 +9,7 @@ import { createStorage } from './storage/index.js';
 import { JobManager } from './jobs.js';
 import { createLlmClient } from './llm.js';
 import { createChat } from './chat.js';
+import { createModels } from './models.js';
 
 async function main() {
   // --config <file> selects another configuration file (e.g. config.mock.json).
@@ -42,7 +43,11 @@ async function main() {
   // notifications go to the sockets subscribed to a conversation.
   let ws = null;
   const chat = createChat({ config, storage, jobs, llm, notify: (...args) => ws?.publish(...args) });
-  const server = http.createServer(createApp({ config, storage, jobs, chat }));
+  // Models list: loaded in the background now (cache or fetch), so pages
+  // can show model names without waiting.
+  const models = createModels({ config, storage, getApiKey });
+  models.list().then((list) => console.log(`Models: ${list.length} available`));
+  const server = http.createServer(createApp({ config, storage, jobs, chat, models }));
   ws = setupWebSocket(server, { config, storage, jobs, chat });
 
   // Clean shutdown: pending requests are stopped so their unanswered user

@@ -247,6 +247,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
     socket.ctx = {
       locale,
       formatLocale: detectFormatLocale(locale, req.headers['accept-language']),
+      numberLocale: config.numberLocale || null,
       t: (key, params) => i18n.t(locale, key, params),
     };
     socket.isAlive = true;

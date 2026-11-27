@@ -9,6 +9,7 @@ import { displayOptions } from './views/messages.js';
 import { buildUrl } from './views/pagination.js';
 import { ChatError } from './chat.js';
 import { isValidId } from './storage/index.js';
+import { modelLine, modelList, modelPageBody } from './views/models.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
@@ -27,7 +28,10 @@ export function safeReturnUrl(value) {
   return value;
 }
 
-export function createRouter({ config = {}, storage, jobs = null, chat = null, i18n }) {
+/** Models stand-in when the app is created without a models instance (tests). */
+const NO_MODELS = { nameOf: (id) => id, list: async () => [], get: async () => null };
+
+export function createRouter({ config = {}, storage, jobs = null, chat = null, models = NO_MODELS, i18n }) {
   const router = express.Router();
   const perPage = config.conversationsPerPage ?? DEFAULT_CONVERSATIONS_PER_PAGE;
   const messagesPerPage = config.messagesPerPage ?? DEFAULT_MESSAGES_PER_PAGE;
@@ -61,10 +65,21 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, i
     send(req, res, 404, { title, body: notFoundBody(req, { title, text }), sidebar: (await sidebarFor(req, undefined)).html });
   }
 
+  /** Model line near the prompt (current model + link to change it). */
+  function modelLineFor(req, conversationId, modelId) {
+    const path = conversationId ? `/c/${conversationId}/model` : '/model';
+    return modelLine(req, { modelName: models.nameOf(modelId), href: buildUrl(path, { return: req.originalUrl }) });
+  }
+
+  async function newConversationModel() {
+    return (chat ? (await chat.newConversationSettings()).model : null) ?? config.defaultModel;
+  }
+
   router.get('/', async (req, res) => {
     const title = req.t('conversation.new');
+    const model = modelLineFor(req, null, await newConversationModel());
     send(req, res, 200, {
-      title, body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage) }), sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
+      title, body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model }), sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
     });
   });
 
@@ -90,6 +105,7 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, i
       display,
       pending: jobs?.isPending(conversation.id) ?? false,
       promptText: loaded.removedText ?? '',
+      modelLine: modelLineFor(req, conversation.id, conversation.settings?.model ?? config.defaultModel),
     });
     send(req, res, 200, {
       title, body, sidebar: side.html, hasPrompt: true, conversationId: conversation.id,
@@ -178,6 +194,63 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, i
   // Language menu links: store the choice in a cookie, go back to the page.
   // A GET with a side effect, acceptable for a display preference (links
   // work everywhere, no form needed).
+  // ---- Model choice. GET /c/:id/model (or /model for the next new
+  // conversation) is the choice page without JavaScript; with ?fragment=1
+  // it returns only the list (one H2 per model), loaded into the dialog by
+  // app.js. POST selects a model (303 to "return", or JSON for app.js).
+
+  async function modelTarget(req) {
+    if (req.params.id === undefined) return { conversationId: null, currentId: await newConversationModel(), action: '/model' };
+    const conversation = isValidId(req.params.id) ? await storage.getConversation(req.params.id) : null;
+    if (!conversation) return null;
+    return { conversationId: conversation.id, currentId: conversation.settings?.model ?? config.defaultModel, action: `/c/${conversation.id}/model` };
+  }
+
+  async function modelPage(req, res) {
+    const target = await modelTarget(req);
+    if (!target) return sendNotFound(req, res, 'conversation');
+    const list = await models.list();
+    const returnUrl = safeReturnUrl(req.query.return);
+    if (req.query.fragment === '1') {
+      res.set('Cache-Control', 'no-store');
+      return res.type('html').send(String(modelList(req, { models: list, currentId: target.currentId, action: target.action, returnUrl })));
+    }
+    const title = req.t('model.title');
+    send(req, res, 200, {
+      title,
+      body: modelPageBody(req, { models: list, currentId: target.currentId, currentName: models.nameOf(target.currentId), action: target.action, returnUrl }),
+      sidebar: (await sidebarFor(req, undefined)).html,
+    });
+  }
+
+  async function selectModel(req, res, next) {
+    if (!chat) return next();
+    const target = await modelTarget(req);
+    const json = wantsJson(req);
+    if (!target) return json ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'conversation');
+    const id = req.body?.model;
+    // Only a listed model (or the configured default) can be chosen.
+    const model = typeof id === 'string' ? await models.get(id) : null;
+    if (!model && id !== config.defaultModel) {
+      if (json) return res.status(400).json({ error: 'unknown_model' });
+      return res.redirect(303, safeReturnUrl(req.body?.return));
+    }
+    const modelName = model?.name ?? id;
+    try {
+      await chat.updateSettings(target.conversationId, { model: id }, { modelName });
+    } catch (err) {
+      if (!(err instanceof ChatError)) throw err;
+      return json ? res.status(err.code === 'not_found' ? 404 : 400).json({ error: err.code }) : sendNotFound(req, res, 'conversation');
+    }
+    if (!json) return res.redirect(303, safeReturnUrl(req.body?.return));
+    res.json({ ok: true, model: id, modelName });
+  }
+
+  router.get('/model', modelPage);
+  router.get('/c/:id/model', modelPage);
+  router.post('/model', form, selectModel);
+  router.post('/c/:id/model', form, selectModel);
+
   router.get('/lang/:code', (req, res) => {
     const lang = req.params.code;
     if (i18n.supported.includes(lang)) {

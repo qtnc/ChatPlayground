@@ -24,6 +24,7 @@ export const DEFAULTS = Object.freeze({
   showReasoning: true,
   focusOnAnswer: 'auto',
   titleWords: 8,
+  numberLocale: null,
 });
 
 const FOCUS_MODES = ['always', 'auto', 'never'];
@@ -83,6 +84,15 @@ function validate(cfg) {
     throw new ConfigError(`"focusOnAnswer" must be one of: ${FOCUS_MODES.join(', ')}.`);
   }
   checkPositiveInt(cfg, 'titleWords', 100);
+  if (cfg.numberLocale !== null && cfg.numberLocale !== '') {
+    let valid = typeof cfg.numberLocale === 'string';
+    try {
+      if (valid) Intl.getCanonicalLocales(cfg.numberLocale);
+    } catch {
+      valid = false;
+    }
+    if (!valid) throw new ConfigError(`"numberLocale" must be null or a language tag such as "de-CH" (got ${JSON.stringify(cfg.numberLocale)}).`);
+  }
 }
 
 function readApiKey(cfg, rootDir) {

@@ -41,8 +41,16 @@ function checkLandmarks(body) {
   assert.equal(count(body, /<details class="language-menu">/g), 1, 'language menu');
   assert.ok(body.indexOf('class="language-menu"') < body.indexOf('</header>'), 'language menu in the banner');
   assert.ok(!/<nav[^>]*class="sidebar"[^>]*>[\s\S]*<\/nav>\s*<dialog/.test(body), 'nothing between the sidebar and main');
-  assert.equal(count(body, /<h1[\s>]/g), 1, 'exactly one H1');
-  assert.equal(count(body, /role="status"/g), 1, 'one live region');
+  // Modal dialogs have their own H1 (the page behind them is inert).
+  const withoutDialogs = body.replace(/<dialog[\s\S]*?<\/dialog>/g, '');
+  assert.equal(count(withoutDialogs, /<h1[\s>]/g), 1, 'exactly one H1 outside dialogs');
+  for (const d of body.match(/<dialog[\s\S]*?<\/dialog>/g) ?? []) {
+    assert.equal(count(d, /<h1[\s>]/g), 1, 'one H1 per dialog');
+    assert.equal(count(d, /<h2[\s>]/g), 0, 'dialog title is not an H2');
+  }
+  // One live region for the page; dialogs have their own (the page's is
+  // inert while a modal dialog is open).
+  assert.equal(count(withoutDialogs, /role="status"/g), 1, 'one live region');
   assert.match(body, /<div id="live-status" class="live-status" role="status"><\/div>/, 'live region empty on load');
   assert.match(body, /<link rel="stylesheet" href="\/styles.css">/);
   assert.match(body, /<script src="\/app.js" defer><\/script>/);

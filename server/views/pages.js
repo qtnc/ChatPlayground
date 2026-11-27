@@ -37,9 +37,10 @@ export function messagePagination(ctx, p, { conversationId, cpage = 1, position 
  * @param {string} [options.promptText] initial text of the prompt textarea
  * @param {string|null} [options.conversationId]
  * @param {number} [options.cpage] page of the conversation list (kept in links)
+ * @param {*} [options.modelLine] current model line (views/models.js modelLine())
  */
 export function conversationBody(req, {
-  title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1,
+  title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1, modelLine = '',
 }) {
   const p = pagination ?? { page: 1, pageCount: 1, perPage: 20, total: 0, start: 0, end: 0 };
   const nav = (position) => messagePagination(req, p, { conversationId, cpage, position });
@@ -59,6 +60,7 @@ ${promptText}</textarea>
 <button type="submit" id="send-button"${pending ? html` hidden` : ''}>${req.t('prompt.send')}</button>
 <button type="button" id="stop-button"${pending ? '' : html` hidden`}>${req.t('prompt.stop')}</button>
 </div>
+${modelLine}
 </form>`;
 }
 

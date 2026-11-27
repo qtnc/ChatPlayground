@@ -128,7 +128,7 @@ button {
   color: var(--fg);
 }
 .confirm-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
-.confirm-dialog h2 { font-size: 1.2rem; margin-top: 0; }
+.confirm-dialog h1 { font-size: 1.2rem; margin-top: 0; }
 .dialog-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
 
 main {
@@ -224,3 +224,25 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* Model choice: line near the prompt, dialog and page list. */
+.model-line { margin: 0.75rem 0 0; }
+.model-dialog {
+  width: min(48rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+.model-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.model-dialog > h1 { font-size: 1.2rem; margin-top: 0; }
+#model-filter { display: block; width: 100%; max-width: 30rem; box-sizing: border-box; margin: 0.25rem 0; font: inherit; }
+.model-item { border-top: 1px solid var(--border); padding: 0.25rem 0; }
+.model-item h2 { font-size: 1rem; margin: 0.5rem 0 0.25rem; }
+.model-description { font-size: 0.9rem; }
+.model-description p { margin: 0.25rem 0; }
+.model-links { margin: 0.25rem 0; padding-left: 1.25rem; font-size: 0.9rem; }
+.model-select { font: inherit; font-weight: bold; text-align: left; }
+.model-item.is-current { border-left: 4px solid var(--link); padding-left: 0.5rem; }
+.model-current { font-weight: normal; color: var(--muted); }
+.model-details { margin: 0; padding-left: 1.25rem; font-size: 0.9rem; color: var(--muted); overflow-wrap: anywhere; }
