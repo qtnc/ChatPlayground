@@ -94,7 +94,7 @@ export function normalizeModels(response, options = {}) {
  * @param {() => string|null} [deps.getApiKey]
  * @param {typeof fetch} [deps.fetchImpl]
  * @param {() => number} [deps.now] current time in ms (tests)
- * @returns {{list(): Promise<Array>, get(id): Promise<object|null>, refresh(): Promise<Array>}}
+ * @returns {{nameOf(id): string, peek(id): object|null, list(): Promise<Array>, get(id): Promise<object|null>, refresh(): Promise<Array>}}
  */
 export function createModels({ config, storage, getApiKey = () => null, fetchImpl = fetch, now = Date.now }) {
   const maxAgeMs = (config.modelsRefreshHours ?? 24) * 3600 * 1000;
@@ -161,6 +161,10 @@ export function createModels({ config, storage, getApiKey = () => null, fetchImp
      */
     nameOf(id) {
       return cache?.byId.get(id)?.name ?? id;
+    },
+    /** A model from the list already in memory (no fetch), or null. */
+    peek(id) {
+      return cache?.byId.get(id) ?? null;
     },
     /** Normalised models (empty array if no list could ever be loaded). */
     async list() {

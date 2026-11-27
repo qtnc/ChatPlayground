@@ -34,16 +34,17 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 13 — Generation parameters.**
-- Steps 1–12 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 14 — System prompts.**
+- Steps 1–13 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
   WebSocket client with reconnection, subscriptions + hello/state,
   sending / answer / stop / errors / catch-up, Markdown rendering, message
   dates, stats and reasoning, message and conversation pagination,
-  conversation rename / delete, models list and model choice, tests
-  (101 passing).
+  conversation rename / delete, models list and model choice, generation
+  parameters (temperature, max tokens, reasoning effort), tests
+  (111 passing).
 
 ## Progress log
 
@@ -561,6 +562,54 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
   - Checked in the browser pane with the mock: link name, dialog headings
     H1/H2, capabilities, description, details link, Escape back on the
     link.
+- 2026-11-27 — Step 13 done. No real request used (mock only).
+  - `server/parameters.js`: `availableParameters(model)` → `{temperature,
+    maxTokens, reasoning: null | {efforts, defaultEffort},
+    defaultTemperature, maxOutput}`. A parameter is offered when the
+    model's `supported_parameters` has it (`temperature`; `max_tokens` or
+    `max_completion_tokens`; `reasoning` or `reasoning_effort`). Unknown
+    model (or empty list): temperature and max tokens offered, reasoning
+    not. Efforts = `reasoning.supported_efforts` (else none, minimal, low,
+    medium, high, xhigh), sorted low → high, without "none" when
+    `reasoning.mandatory`. `effectiveSettings(settings, model)` nulls what
+    the model does not accept: `chat.send()` uses it (`createChat` got a
+    `models` dependency, `models.peek(id)` = sync lookup in memory), so a
+    stored value is kept but not sent after switching models.
+    `parseParametersForm(body, model)` → `{patch, errors, values}`: only
+    offered fields are read (others unchanged); empty = null; temperature
+    0–2, comma or dot; max tokens whole number (spaces, apostrophes, narrow
+    no-break space accepted as separators), 1 … model max output (else
+    10 000 000).
+  - `server/views/parameters.js`: `parametersSummary()` ("provider
+    defaults" or "temperature 0.7, max tokens 2,000, reasoning high", from
+    the effective settings), `parametersLine()` (link
+    `#parameters-link` "Parameters: <span id=current-parameters>…" under
+    the model link), `parametersForm()` (text fields with `inputmode`,
+    help with the model default or a suggestion, error before the help in
+    `aria-describedby` + `aria-invalid`; reasoning = fieldset of radios,
+    first "Provider default (medium)"; "Not accepted by this model (not
+    sent): …"; page variant: error summary + link back; dialog variant:
+    Cancel button), `parametersDialog()` (H1, `#parameters-status`
+    `role="alert"`, content container).
+  - Routes `GET/POST /c/:id/parameters` and `/parameters` (new
+    conversation), same pattern as the model choice (`?fragment=1`; JSON
+    `{ok, settings, summary}` or `{error: "invalid", fields, html}`; 303 or
+    page again with errors, 400). `chat.updateSettings()` `extra` may be a
+    function `(ctx, settings)` (per socket language); model selection and
+    parameter saving both push `parametersSummary`, and the model POST
+    returns it.
+  - `app.js` `setupParameters()`: fragment fetched each time the dialog
+    opens (offered parameters depend on the model), focus on the first
+    field; invalid values → form replaced, focus on the first invalid
+    field; saved → dialog closed, summary updated, focus back on the link,
+    "Parameters saved" announced. The first message updates the link URL.
+  - Tests: `test/parameters.test.js` (10 tests).
+  - Checked in the browser pane with the mock, by keyboard: dialog focus
+    in Temperature, "3" rejected (focus back on the field, error in its
+    description), "0,5" / "1 000" / effort "high" saved, Escape back on the
+    link; mock log: `temperature 0.5, max_tokens 1000, reasoning
+    {effort: high}`; switching to GPT-6.2 Astra Pro removes temperature
+    from the summary and the form.
 
 ---
 
@@ -908,10 +957,10 @@ dialog opens with focus inside, Escape closes, focus returns to the opener;
 selection is stored in the conversation settings.
 
 ### Step 13 — Generation parameters
-- [ ] Reasoning effort only if the model's `supported_parameters` contains `reasoning`.
-- [ ] Temperature and max tokens: empty = provider default; show model
+- [x] Reasoning effort only if the model's `supported_parameters` contains `reasoning`.
+- [x] Temperature and max tokens: empty = provider default; show model
       defaults when available, else reasonable suggestions.
-- [ ] Settings stored per conversation; a new conversation inherits the
+- [x] Settings stored per conversation; a new conversation inherits the
       last used settings.
 
 **Done when**: parameters appear/disappear according to the model, are sent

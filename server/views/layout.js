@@ -7,6 +7,7 @@ import { html, jsonForScript } from './html.js';
 import { renderPagination, buildUrl } from './pagination.js';
 import { formatDate } from './messages.js';
 import { modelDialog } from './models.js';
+import { parametersDialog } from './parameters.js';
 
 /**
  * Language menu, built like the conversation options: <details> whose
@@ -173,7 +174,8 @@ ${body}
 <div id="live-status" class="live-status" role="status"></div>
 </main>
 ${sidebarHtml ? optionDialogs(req) : ''}
-${hasPrompt ? modelDialog(req) : ''}
+${hasPrompt ? html`${modelDialog(req)}
+${parametersDialog(req)}` : ''}
 </div>
 </body>
 </html>

@@ -414,9 +414,11 @@
       history.replaceState(null, '', url);
       if (heading) heading.textContent = reply.title;
       document.title = reply.documentTitle;
-      // The model choice now applies to this conversation.
+      // The model and parameters choices now apply to this conversation.
       const modelLink = document.getElementById('change-model-link');
       if (modelLink) modelLink.href = `/c/${conversationId}/model?return=${encodeURIComponent(url)}`;
+      const parametersLink = document.getElementById('parameters-link');
+      if (parametersLink) parametersLink.href = `/c/${conversationId}/parameters?return=${encodeURIComponent(url)}`;
       // Language links come back to the new URL.
       for (const link of document.querySelectorAll('.language-menu a')) {
         const target = new URL(link.href);
@@ -949,6 +951,7 @@
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.ok) throw new Error(data.error || 'failed');
         if (nameEl) nameEl.textContent = data.modelName;
+        setParametersSummary(data.parametersSummary);
         close();
         announce(t('modelSelected', { name: data.modelName }));
       } catch {
@@ -970,6 +973,112 @@
     connection?.on('settings', (msg) => {
       if (msg.conversationId !== (main.getAttribute('data-conversation-id') || null)) return;
       if (nameEl && msg.modelName) nameEl.textContent = msg.modelName;
+      setParametersSummary(msg.parametersSummary);
+    });
+  }
+
+  /** Text of the "Parameters: …" link near the prompt. */
+  function setParametersSummary(text) {
+    const el = document.getElementById('current-parameters');
+    if (el && typeof text === 'string' && text) el.textContent = text;
+  }
+
+  // ---- Generation parameters: the "Parameters: …" link opens a modal
+  // dialog whose form is rendered by the server (fragment of the parameters
+  // page) each time it opens, since the parameters offered depend on the
+  // current model. Invalid values come back as the form with its errors;
+  // the focus then goes to the first invalid field (its error is part of
+  // its description). Loading and save failures go to the dialog's alert.
+
+  function setupParameters() {
+    const dialog = document.getElementById('parameters-dialog');
+    const status = document.getElementById('parameters-status');
+    const content = document.getElementById('parameters-dialog-content');
+    if (!dialog || typeof dialog.showModal !== 'function' || !status || !content) return;
+    let opener = null;
+    let loadId = 0;
+    let saving = false;
+
+    function close() {
+      loadId++; // a form still loading is ignored
+      if (dialog.open) dialog.close();
+      const target = opener;
+      opener = null;
+      target?.focus();
+    }
+
+    function firstField() {
+      return content.querySelector('[aria-invalid="true"]')
+        ?? content.querySelector('input[type="text"], input[type="radio"]:checked, input[type="radio"]')
+        ?? content.querySelector('button');
+    }
+
+    function showForm(markup) {
+      content.innerHTML = markup;
+      firstField()?.focus();
+    }
+
+    async function open(link) {
+      opener = link;
+      content.replaceChildren();
+      status.textContent = '';
+      dialog.showModal();
+      const id = ++loadId;
+      try {
+        const url = new URL(link.href);
+        url.searchParams.set('fragment', '1');
+        const response = await fetch(url, { headers: { Accept: 'text/html' } });
+        if (!response.ok) throw new Error(String(response.status));
+        const markup = await response.text();
+        if (id !== loadId) return;
+        showForm(markup);
+      } catch {
+        if (id === loadId) status.textContent = t('parametersLoadFailed');
+      }
+    }
+
+    content.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.target;
+      if (saving || !(form instanceof HTMLFormElement)) return;
+      saving = true;
+      status.textContent = '';
+      try {
+        const response = await fetch(form.action, {
+          method: 'POST',
+          headers: { Accept: 'application/json' },
+          body: new URLSearchParams(new FormData(form)),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (data.error === 'invalid' && typeof data.html === 'string') {
+          showForm(data.html);
+          return;
+        }
+        if (!response.ok || !data.ok) throw new Error(data.error || 'failed');
+        setParametersSummary(data.summary);
+        close();
+        announce(t('parametersSaved'));
+      } catch {
+        status.textContent = t('parametersFailed');
+      } finally {
+        saving = false;
+      }
+    });
+
+    content.addEventListener('click', (event) => {
+      if (event.target.closest?.('.dialog-cancel')) close();
+    });
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close();
+    });
+
+    document.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('#parameters-link');
+      if (!link) return;
+      event.preventDefault();
+      open(link);
     });
   }
 
@@ -986,6 +1095,7 @@
   }
   setupConversationOptions(main, connection);
   if (main) setupModelChoice(main, connection);
+  setupParameters();
   announceFlash();
 
   window.ChatPlayground = { t, announce, connection };

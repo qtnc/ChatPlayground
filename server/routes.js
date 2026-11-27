@@ -10,6 +10,9 @@ import { buildUrl } from './views/pagination.js';
 import { ChatError } from './chat.js';
 import { isValidId } from './storage/index.js';
 import { modelLine, modelList, modelPageBody } from './views/models.js';
+import { parametersLine, parametersForm, parametersPageBody, parametersSummary } from './views/parameters.js';
+import { parseParametersForm } from './parameters.js';
+import { html } from './views/html.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
@@ -29,7 +32,7 @@ export function safeReturnUrl(value) {
 }
 
 /** Models stand-in when the app is created without a models instance (tests). */
-const NO_MODELS = { nameOf: (id) => id, list: async () => [], get: async () => null };
+const NO_MODELS = { nameOf: (id) => id, peek: () => null, list: async () => [], get: async () => null };
 
 export function createRouter({ config = {}, storage, jobs = null, chat = null, models = NO_MODELS, i18n }) {
   const router = express.Router();
@@ -65,19 +68,28 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
     send(req, res, 404, { title, body: notFoundBody(req, { title, text }), sidebar: (await sidebarFor(req, undefined)).html });
   }
 
-  /** Model line near the prompt (current model + link to change it). */
-  function modelLineFor(req, conversationId, modelId) {
-    const path = conversationId ? `/c/${conversationId}/model` : '/model';
-    return modelLine(req, { modelName: models.nameOf(modelId), href: buildUrl(path, { return: req.originalUrl }) });
+  /**
+   * Lines near the prompt: link naming the current model (opens the model
+   * choice), then link naming the generation parameters in effect.
+   */
+  function promptLinesFor(req, conversationId, settings) {
+    const modelId = settings?.model ?? config.defaultModel;
+    const base = conversationId ? `/c/${conversationId}` : '';
+    return html`${modelLine(req, { modelName: models.nameOf(modelId), href: buildUrl(`${base}/model`, { return: req.originalUrl }) })}
+${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(modelId)), href: buildUrl(`${base}/parameters`, { return: req.originalUrl }) })}`;
+  }
+
+  async function newConversationSettings() {
+    return chat ? chat.newConversationSettings() : { model: config.defaultModel };
   }
 
   async function newConversationModel() {
-    return (chat ? (await chat.newConversationSettings()).model : null) ?? config.defaultModel;
+    return (await newConversationSettings()).model ?? config.defaultModel;
   }
 
   router.get('/', async (req, res) => {
     const title = req.t('conversation.new');
-    const model = modelLineFor(req, null, await newConversationModel());
+    const model = promptLinesFor(req, null, await newConversationSettings());
     send(req, res, 200, {
       title, body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model }), sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
     });
@@ -105,7 +117,7 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
       display,
       pending: jobs?.isPending(conversation.id) ?? false,
       promptText: loaded.removedText ?? '',
-      modelLine: modelLineFor(req, conversation.id, conversation.settings?.model ?? config.defaultModel),
+      modelLine: promptLinesFor(req, conversation.id, conversation.settings),
     });
     send(req, res, 200, {
       title, body, sidebar: side.html, hasPrompt: true, conversationId: conversation.id,
@@ -236,20 +248,92 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
       return res.redirect(303, safeReturnUrl(req.body?.return));
     }
     const modelName = model?.name ?? id;
+    let settings;
     try {
-      await chat.updateSettings(target.conversationId, { model: id }, { modelName });
+      // The parameters in effect depend on the model: their summary is pushed too.
+      settings = await chat.updateSettings(target.conversationId, { model: id }, (ctx, pushed) => ({
+        modelName, parametersSummary: parametersSummary(ctx, pushed, model),
+      }));
     } catch (err) {
       if (!(err instanceof ChatError)) throw err;
       return json ? res.status(err.code === 'not_found' ? 404 : 400).json({ error: err.code }) : sendNotFound(req, res, 'conversation');
     }
     if (!json) return res.redirect(303, safeReturnUrl(req.body?.return));
-    res.json({ ok: true, model: id, modelName });
+    res.json({ ok: true, model: id, modelName, parametersSummary: parametersSummary(req, settings, model) });
   }
 
   router.get('/model', modelPage);
   router.get('/c/:id/model', modelPage);
   router.post('/model', form, selectModel);
   router.post('/c/:id/model', form, selectModel);
+
+  // ---- Generation parameters. GET /c/:id/parameters (or /parameters for
+  // the next new conversation) is the form page without JavaScript; with
+  // ?fragment=1 it returns only the form, loaded into the dialog by app.js.
+  // POST saves: 303 to "return" (or the page again with the errors), or
+  // JSON for app.js: {ok, settings, summary} / {error: "invalid", fields,
+  // html (the form with its errors)} / {error: "not_found"}.
+
+  async function parametersTarget(req) {
+    if (req.params.id === undefined) return { conversationId: null, settings: await newConversationSettings(), action: '/parameters' };
+    const conversation = isValidId(req.params.id) ? await storage.getConversation(req.params.id) : null;
+    if (!conversation) return null;
+    return { conversationId: conversation.id, settings: conversation.settings ?? {}, action: `/c/${conversation.id}/parameters` };
+  }
+
+  async function parametersOptions(target, returnUrl) {
+    const modelId = target.settings.model ?? config.defaultModel;
+    return { settings: target.settings, model: await models.get(modelId), modelName: models.nameOf(modelId), action: target.action, returnUrl };
+  }
+
+  async function sendParametersPage(req, res, status, options) {
+    const title = req.t('parameters.title');
+    send(req, res, status, { title, body: parametersPageBody(req, options), sidebar: (await sidebarFor(req, undefined)).html });
+  }
+
+  async function parametersPage(req, res) {
+    const target = await parametersTarget(req);
+    if (!target) return sendNotFound(req, res, 'conversation');
+    const options = await parametersOptions(target, safeReturnUrl(req.query.return));
+    if (req.query.fragment === '1') {
+      res.set('Cache-Control', 'no-store');
+      return res.type('html').send(String(parametersForm(req, { ...options, dialog: true })));
+    }
+    await sendParametersPage(req, res, 200, options);
+  }
+
+  async function saveParameters(req, res, next) {
+    if (!chat) return next();
+    const json = wantsJson(req);
+    const target = await parametersTarget(req);
+    if (!target) return json ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'conversation');
+    const options = await parametersOptions(target, safeReturnUrl(req.body?.return));
+    const { patch, errors, values } = parseParametersForm(req.body, options.model);
+    if (Object.keys(errors).length) {
+      if (json) {
+        return res.status(400).json({
+          error: 'invalid', fields: Object.keys(errors), html: String(parametersForm(req, { ...options, values, errors, dialog: true })),
+        });
+      }
+      return sendParametersPage(req, res, 400, { ...options, values, errors });
+    }
+    let settings;
+    try {
+      settings = await chat.updateSettings(target.conversationId, patch, (ctx, pushed) => ({
+        modelName: options.modelName, parametersSummary: parametersSummary(ctx, pushed, options.model),
+      }));
+    } catch (err) {
+      if (!(err instanceof ChatError)) throw err;
+      return json ? res.status(err.code === 'not_found' ? 404 : 400).json({ error: err.code }) : sendNotFound(req, res, 'conversation');
+    }
+    if (!json) return res.redirect(303, options.returnUrl);
+    res.json({ ok: true, settings, summary: parametersSummary(req, settings, options.model) });
+  }
+
+  router.get('/parameters', parametersPage);
+  router.get('/c/:id/parameters', parametersPage);
+  router.post('/parameters', form, saveParameters);
+  router.post('/c/:id/parameters', form, saveParameters);
 
   router.get('/lang/:code', (req, res) => {
     const lang = req.params.code;

@@ -174,6 +174,13 @@ decisions here, propose a commit).
   dialog itself (the page live region is inert behind it).
 - Modal dialogs are titled with an H1 (the page behind is inert); their
   content headings start at H2.
+- Generation parameters: link "Parameters: summary" under the model link
+  opens a modal dialog (form fragment fetched on each opening; page
+  without JavaScript). Only parameters the model's `supported_parameters`
+  accepts are offered and sent (`effectiveSettings`); stored values of
+  other parameters are kept (they apply again with a model accepting
+  them). Empty = provider default (null). Invalid values: the server
+  returns the form with errors, focus goes to the first invalid field.
 - Numbers and costs use `numberLocale(ctx)`: config `numberLocale` when set
   (the OS regional settings are not readable from a page), else the
   browser's format locale.

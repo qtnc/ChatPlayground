@@ -41,12 +41,12 @@ async function main() {
   const llm = createLlmClient({ config, getApiKey });
   // The chat is shared by the HTTP routes and the WebSocket layer; its
   // notifications go to the sockets subscribed to a conversation.
-  let ws = null;
-  const chat = createChat({ config, storage, jobs, llm, notify: (...args) => ws?.publish(...args) });
   // Models list: loaded in the background now (cache or fetch), so pages
   // can show model names without waiting.
   const models = createModels({ config, storage, getApiKey });
   models.list().then((list) => console.log(`Models: ${list.length} available`));
+  let ws = null;
+  const chat = createChat({ config, storage, jobs, llm, models, notify: (...args) => ws?.publish(...args) });
   const server = http.createServer(createApp({ config, storage, jobs, chat, models }));
   ws = setupWebSocket(server, { config, storage, jobs, chat });
 

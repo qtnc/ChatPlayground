@@ -278,7 +278,7 @@ test('selecting a model: stored per conversation and as last settings, subscribe
   await new Promise((resolve) => ws.once('message', resolve));
 
   const r = await request('POST', `/c/${c.id}/model`, { body: { model: 'mistralai/pixtral-large-2502' }, json: true });
-  assert.deepEqual(r.data, { ok: true, model: 'mistralai/pixtral-large-2502', modelName: 'Mistral: Pixtral Large 2502' });
+  assert.deepEqual(r.data, { ok: true, model: 'mistralai/pixtral-large-2502', modelName: 'Mistral: Pixtral Large 2502', parametersSummary: 'provider defaults' });
   assert.equal((await storage.getConversation(c.id)).settings.model, 'mistralai/pixtral-large-2502');
   assert.equal((await storage.getLastSettings()).model, 'mistralai/pixtral-large-2502');
   const msg = await pushed;

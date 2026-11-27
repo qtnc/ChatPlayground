@@ -37,7 +37,8 @@ export function messagePagination(ctx, p, { conversationId, cpage = 1, position 
  * @param {string} [options.promptText] initial text of the prompt textarea
  * @param {string|null} [options.conversationId]
  * @param {number} [options.cpage] page of the conversation list (kept in links)
- * @param {*} [options.modelLine] current model line (views/models.js modelLine())
+ * @param {*} [options.modelLine] lines after the buttons: current model and
+ *   generation parameters (links opening their dialogs)
  */
 export function conversationBody(req, {
   title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1, modelLine = '',

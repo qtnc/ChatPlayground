@@ -227,6 +227,13 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 
 /* Model choice: line near the prompt, dialog and page list. */
 .model-line { margin: 0.75rem 0 0; }
+.parameters-line { margin: 0.25rem 0 0; }
+.parameters-form .field { margin: 0 0 1rem; }
+.parameters-form label { display: block; }
+.parameters-form .radio label { display: inline; }
+.parameters-form input[type="text"] { max-width: 12rem; }
+.effort-field { border: 1px solid var(--border); padding: 0.5rem 0.75rem; }
+.effort-field .radio { margin: 0.25rem 0; }
 .model-dialog {
   width: min(48rem, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);

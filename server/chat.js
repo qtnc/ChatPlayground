@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { renderMessageAt, renderError, displayOptions } from './views/messages.js';
 import { LlmError } from './llm.js';
 import { layoutTitle, conversationOptionsLabel } from './views/layout.js';
+import { effectiveSettings } from './parameters.js';
 
 export const MAX_MESSAGE_LENGTH = 200_000;
 export const MAX_TITLE_LENGTH = 200;
@@ -59,8 +60,10 @@ export function defaultSettings(config) {
  * @param {import('./jobs.js').JobManager} deps.jobs
  * @param {{complete: Function}} deps.llm
  * @param {(conversationId: string, build: (ctx) => object) => void} deps.notify
+ * @param {{peek(id): object|null}} [deps.models] models in memory: parameters
+ *   the model does not accept are not sent
  */
-export function createChat({ config, storage, jobs, llm, notify }) {
+export function createChat({ config, storage, jobs, llm, notify, models = null }) {
   const display = displayOptions(config);
   const locks = new Map(); // conversationId -> tail promise
   const finishing = new Set(); // promises of jobs not fully handled yet
@@ -119,7 +122,7 @@ export function createChat({ config, storage, jobs, llm, notify }) {
         model: conversation.settings.model,
         messages: conversation.messages,
         systemPrompt: conversation.systemPrompt?.content ?? null,
-        settings: conversation.settings,
+        settings: effectiveSettings(conversation.settings, models?.peek(conversation.settings.model) ?? null),
         sessionId: conversation.id,
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
@@ -282,7 +285,9 @@ export function createChat({ config, storage, jobs, llm, notify }) {
    * `settings {conversationId, settings, ...extra}`.
    * @param {string|null} conversationId
    * @param {object} patch validated by the caller
-   * @param {object} [extra] fields added to the push (e.g. modelName)
+   * @param {object|((ctx) => object)} [extra] fields added to the push (e.g.
+   *   modelName), or a function (ctx, settings) building them for each
+   *   socket (its language)
    * @returns {Promise<object>} the new settings
    * @throws {ChatError} invalid_request | not_found
    */
@@ -300,7 +305,8 @@ export function createChat({ config, storage, jobs, llm, notify }) {
       conversation.settings = { ...defaultSettings(config), ...(conversation.settings ?? {}), ...patch };
       await storage.saveConversation(conversation);
       await storage.saveLastSettings(conversation.settings);
-      notify(conversationId, () => ({ type: 'settings', conversationId, settings: conversation.settings, ...extra }));
+      const settings = conversation.settings;
+      notify(conversationId, (ctx) => ({ type: 'settings', conversationId, settings, ...(typeof extra === 'function' ? extra(ctx, settings) : extra) }));
       return conversation.settings;
     });
   }
