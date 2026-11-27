@@ -1,0 +1,9 @@
+{
+  "language.name": "English",
+  "app.name": "ChatPlayground",
+  "placeholder.text": "The server is running. The chat interface is not implemented yet.",
+  "language.label": "Language",
+  "language.submit": "Change language",
+  "client.connectionLost": "Connection lost, reconnecting…",
+  "client.connectionRestored": "Connection restored"
+}

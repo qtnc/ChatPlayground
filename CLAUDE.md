@@ -24,6 +24,15 @@ decisions here, propose a commit).
   and token limits). Use the mock stub server (`npm run mock`, `mock/`) for
   development; send real requests sparingly, one at a time, short prompts.
 - Shell: Windows; PowerShell is the user's shell, Git Bash available.
+- Escapes pitfall: `\uXXXX` escapes written through the file tools or the
+  shell may end up as literal characters (U+2028 breaks JS regexes) or
+  lose a backslash. For special characters in source code use
+  `String.fromCharCode()` constants, and check generated files.
+- HTML is produced only through the `html` tagged template
+  (`server/views/html.js`), which escapes interpolations; use `raw()` only
+  for markup that is already safe (e.g. rendered Markdown).
+- Every UI string goes in **both** `locales/en.json` and `locales/fr.json`
+  (a test checks the key sets are identical); `client.*` keys are sent to the browser.
 
 ## Running with the mock
 

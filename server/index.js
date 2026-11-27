@@ -1,29 +1,10 @@
 // Entry point: load configuration, start the HTTP server and the WebSocket server.
 
 import http from 'node:http';
-import path from 'node:path';
 import { parseArgs } from 'node:util';
-import express from 'express';
-import { loadConfig, ConfigError, ROOT_DIR } from './config.js';
+import { loadConfig, ConfigError } from './config.js';
+import { createApp } from './app.js';
 import { setupWebSocket } from './ws.js';
-
-function createApp() {
-  const app = express();
-  app.disable('x-powered-by');
-  app.use(express.static(path.join(ROOT_DIR, 'public')));
-
-  // Placeholder page, replaced by the real layout in step 6.
-  app.get('/', (req, res) => {
-    res.type('html').send(`<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ChatPlayground</title></head>
-<body><main><h1>ChatPlayground</h1><p>Server is running.</p></main></body>
-</html>`);
-  });
-
-  return app;
-}
 
 function main() {
   // --config <file> selects another configuration file (e.g. config.mock.json).
@@ -39,7 +20,7 @@ function main() {
     throw err;
   }
 
-  const server = http.createServer(createApp());
+  const server = http.createServer(createApp({ config }));
   setupWebSocket(server);
 
   server.on('error', (err) => {

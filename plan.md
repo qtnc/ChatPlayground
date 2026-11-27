@@ -34,9 +34,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 3 — Internationalisation.**
-- Steps 1–2 done: server skeleton, config loader, WebSocket ping/pong,
-  mock stub server with real fixtures, tests (16 passing).
+- **Next step: Step 4 — Storage layer.**
+- Steps 1–3 done: server skeleton, config loader, WebSocket ping/pong,
+  mock stub server with real fixtures, i18n (en/fr) with language menu,
+  HTML template helpers, tests (25 passing).
 
 ## Progress log
 
@@ -87,6 +88,25 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     `config.mock.json` (baseUrl → mock, no key, `dataDir: data-mock`,
     git-ignored). Scripts: `npm run mock`, `npm run start:mock`,
     `npm run dev:mock`.
+- 2026-11-27 — Step 3 done.
+  - `server/i18n.js`: `createI18n()` → `{supported, t(locale, key, params),
+    clientStrings(locale), languages(), middleware}`. Supported languages
+    = files in `locales/` (adding a language = adding a file; each file has
+    a `language.name` key naming the language in itself). Missing keys
+    fall back to English, then to the key (warning logged once).
+    Middleware sets `req.locale` and `req.t()`, adds `Vary`.
+  - Keys starting with `client.` are embedded (prefix removed) as JSON in
+    `<script type="application/json" id="client-strings">` for `app.js`.
+  - Language menu: form `POST /lang` (`lang`, `return`) → cookie `lang`
+    (1 year, HttpOnly, SameSite=Lax) → `303` back to `return` (local paths
+    only, see `safeReturnUrl`). Works without JavaScript. Currently in a
+    `<footer>`; its final place is decided in step 6.
+  - New structure: `server/app.js` (`createApp({config, i18n})`, used by
+    tests), `server/routes.js`, `server/views/html.js` (tagged template
+    `html` escaping interpolations, `raw()`, `jsonForScript()`),
+    `server/views/layout.js` (minimal layout, completed in step 6).
+  - Test `all locales have exactly the same keys as English` guards
+    translations: every new string must be added to both files.
 
 ---
 
@@ -301,10 +321,10 @@ small Node script) return answers and errors matching the real captured
 format; the real fixtures are saved.
 
 ### Step 3 — Internationalisation
-- [ ] `locales/en.json`, `locales/fr.json` (flat keys, `{placeholder}` interpolation).
-- [ ] `server/i18n.js`: detection from `Accept-Language`, overridden by a `lang` cookie.
-- [ ] `<html lang="…">`; strings needed by `app.js` embedded as JSON in the page.
-- [ ] Language menu (`<select>` + submit button in a small form) setting the cookie.
+- [x] `locales/en.json`, `locales/fr.json` (flat keys, `{placeholder}` interpolation).
+- [x] `server/i18n.js`: detection from `Accept-Language`, overridden by a `lang` cookie.
+- [x] `<html lang="…">`; strings needed by `app.js` embedded as JSON in the page.
+- [x] Language menu (`<select>` + submit button in a small form) setting the cookie.
 
 **Done when**: placeholder page shows in French with a French browser and
 English otherwise; the menu switches language and the choice persists;

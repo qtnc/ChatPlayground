@@ -1,0 +1,9 @@
+{
+  "language.name": "Français",
+  "app.name": "ChatPlayground",
+  "placeholder.text": "Le serveur fonctionne. L'interface de discussion n'est pas encore implémentée.",
+  "language.label": "Langue",
+  "language.submit": "Changer de langue",
+  "client.connectionLost": "Connexion perdue, reconnexion en cours…",
+  "client.connectionRestored": "Connexion rétablie"
+}
