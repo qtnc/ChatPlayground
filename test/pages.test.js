@@ -37,7 +37,10 @@ const count = (text, re) => (text.match(re) ?? []).length;
 function checkLandmarks(body) {
   assert.equal(count(body, /<header[\s>]/g), 1, 'one banner');
   assert.equal(count(body, /<main[\s>]/g), 1, 'one main');
-  assert.equal(count(body, /<footer[\s>]/g), 1, 'one contentinfo');
+  assert.equal(count(body, /<footer[\s>]/g), 0, 'no contentinfo (language menu is in the banner)');
+  assert.equal(count(body, /<details class="language-menu">/g), 1, 'language menu');
+  assert.ok(body.indexOf('class="language-menu"') < body.indexOf('</header>'), 'language menu in the banner');
+  assert.ok(!/<nav[^>]*class="sidebar"[^>]*>[\s\S]*<\/nav>\s*<dialog/.test(body), 'nothing between the sidebar and main');
   assert.equal(count(body, /<h1[\s>]/g), 1, 'exactly one H1');
   assert.equal(count(body, /role="status"/g), 1, 'one live region');
   assert.match(body, /<div id="live-status" class="live-status" role="status"><\/div>/, 'live region empty on load');
@@ -55,7 +58,7 @@ test('new conversation page (English)', async () => {
   assert.match(body, /<a class="skip-link" href="#prompt">Skip to the message box<\/a>/);
   assert.match(body, /<label for="prompt">Your message<\/label>\s*<textarea id="prompt"/);
   assert.match(body, /<nav id="sidebar" class="sidebar" aria-labelledby="sidebar-heading" data-page="1" data-per-page="25">\s*<h2 id="sidebar-heading">Conversations<\/h2>/);
-  assert.match(body, /<a href="\/" aria-current="page">New conversation<\/a>/);
+  assert.match(body, /<a class="new-conversation" href="\/" aria-current="page">New conversation<\/a>/);
   assert.match(body, /<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>Conversation list<\/button>/);
   // Newest first, titles escaped.
   const recipe = body.indexOf('Recipe ideas');
@@ -80,8 +83,8 @@ test('existing conversation page', async () => {
   checkLandmarks(body);
   assert.match(body, /<title>Recipe ideas – ChatPlayground<\/title>/);
   assert.match(body, /<h1 id="conversation-title">Recipe ideas<\/h1>/);
-  assert.ok(body.includes(`<a href="/c/${existing.id}" aria-current="page"><span class="conversation-title">Recipe ideas</span><span class="visually-hidden">, </span><time class="conversation-date" datetime="2026-11-27T10:00:00.000Z">`));
-  assert.match(body, /<a href="\/">New conversation<\/a>/, '"New conversation" not current');
+  assert.ok(body.includes(`<a class="conversation-link" href="/c/${existing.id}" aria-current="page"><span class="conversation-title">Recipe ideas</span><span class="visually-hidden">, </span><time class="conversation-date" datetime="2026-11-27T10:00:00.000Z">`));
+  assert.match(body, /<a class="new-conversation" href="\/">New conversation<\/a>/,'"New conversation" not current');
   assert.ok(body.includes(`<main id="main" tabindex="-1" data-conversation-id="${existing.id}">`));
   assert.ok((await get('/')).body.includes('<main id="main" tabindex="-1" data-conversation-id="">'));
   assert.ok((await get('/nope')).body.includes('<main id="main" tabindex="-1">'), 'no WebSocket on other pages');

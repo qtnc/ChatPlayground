@@ -89,7 +89,7 @@ test('page language follows Accept-Language, then the cookie', async () => {
   const fr = await (await fetch(`${base}/`, { headers: { 'Accept-Language': 'fr-CH,fr;q=0.9' } })).text();
   assert.match(fr, /<html lang="fr">/);
   assert.ok(fr.includes('<h1 id="conversation-title">Nouvelle conversation</h1>'));
-  assert.match(fr, /<option value="fr" lang="fr" selected>Français<\/option>/);
+  assert.match(fr, /<details class="language-menu">\s*<summary>Langue : Français<\/summary>\s*<ul class="language-list">\s*<li><a href="\/lang\/en\?return=%2F" lang="en" hreflang="en">English<\/a><\/li>\s*<li><span lang="fr">Français<\/span><\/li>\s*<\/ul>\s*<\/details>\s*<\/header>/);
   assert.match(fr, /"connectionLost":"Connexion perdue/);
 
   const en = await (await fetch(`${base}/`, { headers: { 'Accept-Language': 'de' } })).text();
@@ -99,21 +99,13 @@ test('page language follows Accept-Language, then the cookie', async () => {
   assert.match(cookie, /<html lang="en">/);
 });
 
-test('POST /lang sets the cookie and redirects back locally', async () => {
-  const res = await fetch(`${base}/lang`, {
-    method: 'POST', redirect: 'manual',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'lang=fr&return=%2Fc%2Fabc%3Fpage%3D2',
-  });
+test('GET /lang/<code> sets the cookie and redirects back locally', async () => {
+  const res = await fetch(`${base}/lang/fr?return=%2Fc%2Fabc%3Fpage%3D2`, { redirect: 'manual' });
   assert.equal(res.status, 303);
   assert.equal(res.headers.get('location'), '/c/abc?page=2');
   assert.match(res.headers.get('set-cookie'), /^lang=fr;.*HttpOnly/);
 
-  const bad = await fetch(`${base}/lang`, {
-    method: 'POST', redirect: 'manual',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'lang=xx&return=%2F%2Fevil.com',
-  });
+  const bad = await fetch(`${base}/lang/xx?return=%2F%2Fevil.com`, { redirect: 'manual' });
   assert.equal(bad.headers.get('location'), '/');
   assert.equal(bad.headers.get('set-cookie'), null, 'unsupported language not stored');
 });

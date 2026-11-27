@@ -118,7 +118,7 @@ test('first message creates the conversation, answer is stored and pushed', asyn
   assert.equal(accepted.documentTitle, 'Bonjour <b>tout</b> le… – ChatPlayground');
   assert.equal(accepted.index, 0);
   assert.match(accepted.html, /<h2 id="message-0-heading" tabindex="-1">1\. Your message, today \d\d:\d\d [AP]M<\/h2>/);
-  assert.ok(accepted.sidebarItem.startsWith(`<li><a href="/c/${accepted.conversationId}" aria-current="page"><span class="conversation-title">Bonjour &lt;b&gt;tout&lt;/b&gt; le…</span>`));
+  assert.ok(accepted.sidebarItem.includes(`<a class="conversation-link" href="/c/${accepted.conversationId}" aria-current="page"><span class="conversation-title">Bonjour &lt;b&gt;tout&lt;/b&gt; le…</span>`));
   assert.match(accepted.html, /Bonjour &lt;b&gt;tout&lt;\/b&gt; le monde/);
 
   const answer = await c.next('answer');

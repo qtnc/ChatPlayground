@@ -1,20 +1,29 @@
-// Page layout: skip link, banner (app name + sidebar toggle), conversation
-// sidebar (<nav>), <main>, footer (language menu). Every page goes through it.
+// Page layout: skip link, banner (app name, sidebar toggle, language menu),
+// conversation sidebar (<nav>), <main>, then the option dialogs. Every page
+// goes through it. The dialogs come after <main> so that the CSS rule
+// ".sidebar[hidden] + main" (collapsed sidebar) keeps matching.
 
 import { html, jsonForScript } from './html.js';
 import { renderPagination, buildUrl } from './pagination.js';
 import { formatDate } from './messages.js';
 
-/** Language menu: works without JavaScript (POST /lang, then redirect back). */
-export function languageForm(req, languages) {
-  return html`<form method="post" action="/lang" class="language-form">
-  <input type="hidden" name="return" value="${req.originalUrl}">
-  <label for="language-select">${req.t('language.label')}</label>
-  <select id="language-select" name="lang">
-    ${languages.map((l) => html`<option value="${l.code}" lang="${l.code}"${l.code === req.locale ? html` selected` : ''}>${l.name}</option>`)}
-  </select>
-  <button type="submit">${req.t('language.submit')}</button>
-</form>`;
+/**
+ * Language menu, built like the conversation options: <details> whose
+ * summary names the current language, then a list of the languages; the
+ * others are links to GET /lang/<code>?return=<this page> (sets the cookie,
+ * redirects back), the current one is plain text.
+ */
+export function languageMenu(req, languages) {
+  const current = languages.find((l) => l.code === req.locale)?.name ?? req.locale;
+  return html`<details class="language-menu">
+<summary>${req.t('language.summary', { name: current })}</summary>
+<ul class="language-list">
+${languages.map((l) => (l.code === req.locale
+    ? html`<li><span lang="${l.code}">${l.name}</span></li>
+`
+    : html`<li><a href="${buildUrl(`/lang/${l.code}`, { return: req.originalUrl })}" lang="${l.code}" hreflang="${l.code}">${l.name}</a></li>
+`))}</ul>
+</details>`;
 }
 
 /** Document <title>: "title – app name" (just the app name if equal). */
@@ -29,24 +38,76 @@ export function conversationTitle(req, conversation) {
   return title || req.t('conversation.untitled');
 }
 
+/** Summary text of a conversation's options: "Options for «title»". */
+export function conversationOptionsLabel(ctx, conversation) {
+  return ctx.t('sidebar.options', { title: conversationTitle(ctx, conversation) });
+}
+
 /**
  * One item of the conversation list: link "title, date of the last message"
- * (the comma is only heard: the date is on its own line visually).
+ * (the comma is only heard: the date is on its own line visually), then a
+ * collapsed <details> "Options for «title»" holding a list of three links:
+ * open, rename, delete. Rename and delete lead to real pages (form,
+ * confirmation) without JavaScript; app.js opens modal dialogs instead.
  * @param {object} ctx {t, locale, formatLocale}
  * @param {object} c summary {id, title, updatedAt}
  * @param {object} [options]
  * @param {boolean} [options.current] aria-current="page"
  * @param {number} [options.cpage] list page, kept in the link when > 1
+ * @param {string} [options.returnUrl] page to come back to after a rename or
+ *   a deletion without JavaScript
  */
-export function sidebarItem(ctx, c, { current = false, cpage = 1 } = {}) {
+export function sidebarItem(ctx, c, { current = false, cpage = 1, returnUrl = '/' } = {}) {
   const date = formatDate(ctx, c.updatedAt);
-  return html`<li><a href="${buildUrl(`/c/${c.id}`, { cpage: cpage > 1 ? cpage : null })}"${current ? html` aria-current="page"` : ''}><span class="conversation-title">${conversationTitle(ctx, c)}</span>${date ? html`<span class="visually-hidden">, </span><time class="conversation-date" datetime="${c.updatedAt}">${date}</time>` : ''}</a></li>
+  const href = buildUrl(`/c/${c.id}`, { cpage: cpage > 1 ? cpage : null });
+  const title = conversationTitle(ctx, c);
+  return html`<li class="conversation-item" data-conversation-id="${c.id}" data-title="${title}">
+<a class="conversation-link" href="${href}"${current ? html` aria-current="page"` : ''}><span class="conversation-title">${title}</span>${date ? html`<span class="visually-hidden">, </span><time class="conversation-date" datetime="${c.updatedAt}">${date}</time>` : ''}</a>
+<details class="conversation-options">
+<summary>${conversationOptionsLabel(ctx, c)}</summary>
+<ul class="conversation-actions">
+<li><a href="${href}">${ctx.t('sidebar.open')}</a></li>
+<li><a class="rename-link" href="${buildUrl(`/c/${c.id}/rename`, { return: returnUrl })}">${ctx.t('sidebar.rename')}</a></li>
+<li><a class="delete-link" href="${buildUrl(`/c/${c.id}/delete`, { return: returnUrl })}">${ctx.t('sidebar.delete')}</a></li>
+</ul>
+</details>
+</li>
 `;
 }
 
 /**
+ * Modal dialogs used by app.js for the sidebar options: rename (title field,
+ * error shown inside the dialog, since the live region is inert while a
+ * modal dialog is open) and delete confirmation (the text naming the
+ * conversation is filled in by app.js). Without JavaScript the links lead
+ * to the rename and confirmation pages instead.
+ */
+export function optionDialogs(ctx) {
+  return html`<dialog id="rename-dialog" class="confirm-dialog" aria-labelledby="rename-dialog-heading">
+<h2 id="rename-dialog-heading">${ctx.t('rename.title')}</h2>
+<form id="rename-dialog-form" method="post" action="" novalidate>
+<label for="rename-dialog-title">${ctx.t('rename.label')}</label>
+<input type="text" id="rename-dialog-title" name="title" maxlength="200" autocomplete="off" autofocus>
+<p id="rename-dialog-error" class="field-error" role="alert" hidden></p>
+<div class="dialog-actions">
+<button type="submit">${ctx.t('rename.submit')}</button>
+<button type="button" class="dialog-cancel">${ctx.t('rename.cancel')}</button>
+</div>
+</form>
+</dialog>
+<dialog id="delete-dialog" class="confirm-dialog" aria-labelledby="delete-dialog-heading" aria-describedby="delete-dialog-text">
+<h2 id="delete-dialog-heading">${ctx.t('delete.title')}</h2>
+<p id="delete-dialog-text"></p>
+<form method="dialog" class="dialog-actions">
+<button type="submit" value="confirm">${ctx.t('delete.confirm')}</button>
+<button type="submit" value="cancel" autofocus>${ctx.t('delete.cancel')}</button>
+</form>
+</dialog>`;
+}
+
+/**
  * Sidebar content: "New conversation" + one page of conversation links
- * (newest first) + pagination. Dates and options come in step 11.
+ * (newest first, each with its options) + pagination.
  * @param {object} req
  * @param {object} options
  * @param {Array} options.conversations summaries {id, title, updatedAt}
@@ -61,11 +122,10 @@ export function sidebar(req, { conversations = [], currentId = null, pagination 
   const keep = { cpage: page > 1 ? page : null };
   return html`<nav id="sidebar" class="sidebar" aria-labelledby="sidebar-heading" data-page="${page}" data-per-page="${pagination?.perPage ?? ''}">
 <h2 id="sidebar-heading">${req.t('sidebar.heading')}</h2>
-<p><a href="${buildUrl('/', keep)}"${currentId === null ? html` aria-current="page"` : ''}>${req.t('sidebar.new')}</a></p>
-${conversations.length === 0
-    ? html`<p id="sidebar-empty">${req.t('sidebar.empty')}</p>`
-    : html`<ul class="conversation-list">
-${conversations.map((c) => sidebarItem(req, c, { current: c.id === currentId, cpage: page }))}</ul>`}
+<p><a class="new-conversation" href="${buildUrl('/', keep)}"${currentId === null ? html` aria-current="page"` : ''}>${req.t('sidebar.new')}</a></p>
+<p id="sidebar-empty"${conversations.length === 0 ? '' : html` hidden`}>${req.t('sidebar.empty')}</p>
+${conversations.length === 0 ? '' : html`<ul class="conversation-list">
+${conversations.map((c) => sidebarItem(req, c, { current: c.id === currentId, cpage: page, returnUrl: req.originalUrl }))}</ul>`}
 ${hrefFor ? renderPagination(req, pagination, { label: req.t('pagination.conversations'), hrefFor, className: 'conversation-pagination' }) : ''}
 </nav>`;
 }
@@ -104,15 +164,14 @@ export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPromp
 <header class="banner">
 <a class="app-name" href="/">${appName}</a>
 ${sidebarHtml ? html`<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>${req.t('sidebar.toggle')}</button>` : ''}
+${languageMenu(req, i18n.languages())}
 </header>
 ${sidebarHtml}
 <main id="main" tabindex="-1"${conversationId === undefined ? '' : html` data-conversation-id="${conversationId ?? ''}"`}>
 ${body}
 <div id="live-status" class="live-status" role="status"></div>
 </main>
-<footer class="footer">
-${languageForm(req, i18n.languages())}
-</footer>
+${sidebarHtml ? optionDialogs(req) : ''}
 </div>
 </body>
 </html>

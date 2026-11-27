@@ -7,11 +7,13 @@
 import { randomUUID } from 'node:crypto';
 import { renderMessageAt, renderError, displayOptions } from './views/messages.js';
 import { LlmError } from './llm.js';
+import { layoutTitle, conversationOptionsLabel } from './views/layout.js';
 
 export const MAX_MESSAGE_LENGTH = 200_000;
+export const MAX_TITLE_LENGTH = 200;
 
 export class ChatError extends Error {
-  /** code: invalid_request | not_found | busy | too_long */
+  /** code: invalid_request | not_found | busy | too_long | empty_title */
   constructor(code, message = code) {
     super(message);
     this.name = 'ChatError';
@@ -233,6 +235,45 @@ export function createChat({ config, storage, jobs, llm, notify }) {
     };
   }
 
+  /**
+   * Rename a conversation (its updatedAt, i.e. its place in the list, is
+   * kept). Subscribers are notified with `renamed`.
+   * @returns {Promise<{conversation}>}
+   * @throws {ChatError} invalid_request | empty_title | too_long | not_found
+   */
+  async function rename(conversationId, title) {
+    if (typeof conversationId !== 'string' || typeof title !== 'string') throw new ChatError('invalid_request');
+    const clean = title.replace(/\s+/g, ' ').trim();
+    if (!clean) throw new ChatError('empty_title');
+    if (clean.length > MAX_TITLE_LENGTH) throw new ChatError('too_long');
+    return withLock(conversationId, async () => {
+      const conversation = await storage.getConversation(conversationId);
+      if (!conversation) throw new ChatError('not_found');
+      conversation.title = clean;
+      await storage.saveConversation(conversation);
+      notify(conversationId, (ctx) => ({
+        type: 'renamed', conversationId, title: clean,
+        documentTitle: layoutTitle(ctx, clean), optionsLabel: conversationOptionsLabel(ctx, conversation),
+      }));
+      return { conversation };
+    });
+  }
+
+  /**
+   * Delete a conversation, stopping its pending request first. Subscribers
+   * are notified with `deleted`.
+   * @throws {ChatError} invalid_request | not_found
+   */
+  async function remove(conversationId) {
+    if (typeof conversationId !== 'string') throw new ChatError('invalid_request');
+    jobs.stop(conversationId);
+    return withLock(conversationId, async () => {
+      const existed = await storage.deleteConversation(conversationId);
+      if (!existed) throw new ChatError('not_found');
+      notify(conversationId, () => ({ type: 'deleted', conversationId }));
+    });
+  }
+
   /** Stop every job and wait until stop handling (message removal) is done. */
   async function shutdown(timeoutMs = 3000) {
     jobs.stopAll();
@@ -242,5 +283,5 @@ export function createChat({ config, storage, jobs, llm, notify }) {
     ]);
   }
 
-  return { send, stop, messagesFrom, loadForDisplay, shutdown };
+  return { send, stop, rename, remove, messagesFrom, loadForDisplay, shutdown };
 }

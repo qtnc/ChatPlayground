@@ -75,3 +75,39 @@ export function errorBody(req) {
 <p>${req.t('error.text')}</p>
 <p><a href="/">${req.t('notFound.home')}</a></p>`;
 }
+
+/**
+ * Deletion confirmation page (used without JavaScript; app.js asks in a
+ * modal dialog instead).
+ * @param {object} req
+ * @param {object} options {conversationId, title (display title), returnUrl}
+ */
+export function deleteConfirmBody(req, { conversationId, title, returnUrl }) {
+  return html`<h1>${req.t('delete.title')}</h1>
+<p>${req.t('delete.text', { title })}</p>
+<form method="post" action="/c/${conversationId}/delete" class="dialog-actions">
+<input type="hidden" name="return" value="${returnUrl}">
+<button type="submit">${req.t('delete.confirm')}</button>
+<a href="${returnUrl}">${req.t('delete.cancel')}</a>
+</form>`;
+}
+
+/**
+ * Rename page (used without JavaScript; app.js uses a modal dialog).
+ * @param {object} req
+ * @param {object} options {conversationId, value (field content),
+ *   error (message or null), returnUrl}
+ */
+export function renameBody(req, { conversationId, value, error = null, returnUrl }) {
+  return html`<h1>${req.t('rename.title')}</h1>
+<form method="post" action="/c/${conversationId}/rename">
+<input type="hidden" name="return" value="${returnUrl}">
+<label for="rename-title">${req.t('rename.label')}</label>
+<input type="text" id="rename-title" name="title" value="${value}" required maxlength="200"${error ? html` aria-invalid="true" aria-describedby="rename-error"` : ''}>
+${error ? html`<p id="rename-error" class="field-error">${error}</p>` : ''}
+<div class="dialog-actions">
+<button type="submit">${req.t('rename.submit')}</button>
+<a href="${returnUrl}">${req.t('rename.cancel')}</a>
+</div>
+</form>`;
+}

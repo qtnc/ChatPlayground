@@ -34,6 +34,9 @@
 //   answer  {conversationId, index, messageCount, html}
 //   stopped {conversationId, removedIndex, text, messageCount}
 //   error   {conversationId, removedIndex, text, messageCount, html}
+//   renamed {conversationId, title, documentTitle, optionsLabel}
+//   deleted {conversationId}
+// (renamed/deleted come from the HTTP routes POST /c/:id/rename|delete)
 //
 // Errors: fail {error: invalid_json | unknown_type | invalid_request |
 //               internal_error}
@@ -180,7 +183,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
         url: `/c/${conversation.id}`, title: conversation.title,
         documentTitle: layoutTitle(socket.ctx, conversation.title),
         // New conversation: its item for the sidebar list (first list page).
-        sidebarItem: created ? String(sidebarItem(socket.ctx, conversation, { current: true })) : null,
+        sidebarItem: created ? String(sidebarItem(socket.ctx, conversation, { current: true, returnUrl: `/c/${conversation.id}` })) : null,
         index, messageCount, html: String(renderMessageAt(socket.ctx, conversation.messages, index, display)),
       });
       publish(conversation.id, (ctx) => ({

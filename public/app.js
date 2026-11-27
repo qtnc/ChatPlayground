@@ -414,8 +414,12 @@
       history.replaceState(null, '', url);
       if (heading) heading.textContent = reply.title;
       document.title = reply.documentTitle;
-      const returnInput = document.querySelector('.language-form input[name="return"]');
-      if (returnInput) returnInput.value = url;
+      // Language links come back to the new URL.
+      for (const link of document.querySelectorAll('.language-menu a')) {
+        const target = new URL(link.href);
+        target.searchParams.set('return', url);
+        link.href = target.pathname + target.search;
+      }
 
       const sidebar = document.getElementById('sidebar');
       if (!sidebar) return;
@@ -427,8 +431,12 @@
         const empty = sidebar.querySelector('#sidebar-empty');
         list = document.createElement('ul');
         list.className = 'conversation-list';
-        if (empty) empty.replaceWith(list);
-        else sidebar.append(list);
+        if (empty) {
+          empty.hidden = true;
+          empty.after(list);
+        } else {
+          sidebar.append(list);
+        }
       }
       if (reply.sidebarItem) list.insertAdjacentHTML('afterbegin', reply.sidebarItem);
       // Keep one page of items (the pagination links update on the next page load).
@@ -608,6 +616,241 @@
     });
   }
 
+  // ---- Conversation options in the sidebar: rename and delete without
+  // leaving the page. The forms also work without JavaScript (redirects and
+  // a confirmation page); here they are posted with fetch, asking for JSON.
+  // Changes made elsewhere arrive as `renamed` / `deleted` pushes.
+
+  const FLASH_KEY = 'chatplayground.flash';
+
+  /** Announcement kept for the next page (e.g. after deleting the current conversation). */
+  function setFlash(text) {
+    try { sessionStorage.setItem(FLASH_KEY, text); } catch { /* storage unavailable */ }
+  }
+
+  function announceFlash() {
+    let text = null;
+    try {
+      text = sessionStorage.getItem(FLASH_KEY);
+      sessionStorage.removeItem(FLASH_KEY);
+    } catch { /* storage unavailable */ }
+    // Delayed so the screen reader has started reading the new page.
+    if (text) setTimeout(() => announce(text), 500);
+  }
+
+  /** POST form fields to a URL asking for JSON; resolves with the reply. */
+  async function postJson(url, fields = {}) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: new URLSearchParams(fields),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { data = {}; }
+    if (!response.ok || !data.ok) {
+      const err = new Error(data.error || 'failed');
+      err.code = data.error || 'failed';
+      throw err;
+    }
+    return data;
+  }
+
+  function setupConversationOptions(main, connection) {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    const renameDialog = document.getElementById('rename-dialog');
+    const renameForm = document.getElementById('rename-dialog-form');
+    const renameInput = document.getElementById('rename-dialog-title');
+    const renameError = document.getElementById('rename-dialog-error');
+    const deleteDialog = document.getElementById('delete-dialog');
+    const deleting = new Set(); // ids deleted from this page
+    const currentId = () => main?.getAttribute('data-conversation-id') || null;
+    const itemOf = (id) => [...sidebar.querySelectorAll('li.conversation-item')].find((li) => li.dataset.conversationId === id) ?? null;
+    const canUse = (dialog) => dialog && typeof dialog.showModal === 'function';
+
+    function applyRename(id, { title, documentTitle, optionsLabel }) {
+      const item = itemOf(id);
+      if (item) {
+        item.dataset.title = title;
+        const titleEl = item.querySelector('.conversation-title');
+        if (titleEl) titleEl.textContent = title;
+        const summary = item.querySelector('.conversation-options > summary');
+        if (summary && optionsLabel) summary.textContent = optionsLabel;
+      }
+      if (currentId() === id) {
+        const heading = document.getElementById('conversation-title');
+        if (heading) heading.textContent = title;
+        if (documentTitle) document.title = documentTitle;
+      }
+    }
+
+    /**
+     * Remove an item from the list. With moveFocus, the focus goes to the
+     * next item, else the previous one, else "New conversation".
+     */
+    function removeItem(item, moveFocus) {
+      const list = item.parentElement;
+      const neighbour = item.nextElementSibling ?? item.previousElementSibling;
+      item.remove();
+      if (list && list.children.length === 0) {
+        list.remove();
+        const empty = document.getElementById('sidebar-empty');
+        if (empty) empty.hidden = false;
+      }
+      if (moveFocus) {
+        const target = neighbour?.querySelector('.conversation-link') ?? sidebar.querySelector('.new-conversation');
+        target?.focus();
+      }
+    }
+
+    // One dialog at a time (they are modal): {dialog, item, opener, url}.
+    // Choices are handled on the dialog's form submission, its Cancel button
+    // and its "cancel" event (Escape), not on its "close" event, which is
+    // dispatched asynchronously (and late in a hidden page).
+    let active = null;
+
+    function openDialog(dialog, link, item) {
+      active = { dialog, item, opener: link, url: link.pathname };
+      dialog.showModal();
+    }
+
+    /** Close the active dialog; returns what it was about. */
+    function closeDialog() {
+      const current = active;
+      active = null;
+      if (current?.dialog.open) current.dialog.close();
+      return current;
+    }
+
+    function cancelDialog() {
+      closeDialog()?.opener.focus();
+    }
+
+    // ---- Rename: errors are shown inside the dialog (role="alert"), since
+    // the live region is inert while a modal dialog is open.
+
+    function setRenameError(text) {
+      if (!renameError || !renameInput) return;
+      renameError.textContent = text ?? '';
+      renameError.hidden = !text;
+      if (text) {
+        renameInput.setAttribute('aria-invalid', 'true');
+        renameInput.setAttribute('aria-describedby', 'rename-dialog-error');
+      } else {
+        renameInput.removeAttribute('aria-invalid');
+        renameInput.removeAttribute('aria-describedby');
+      }
+    }
+
+    function openRename(link, item) {
+      renameInput.value = item.dataset.title ?? '';
+      setRenameError(null);
+      openDialog(renameDialog, link, item);
+      renameInput.focus();
+      renameInput.select();
+    }
+
+    let renaming = false;
+    renameForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!active || active.dialog !== renameDialog || renaming) return;
+      if (!renameInput.value.trim()) {
+        setRenameError(t('emptyTitle'));
+        renameInput.focus();
+        return;
+      }
+      const { item, url } = active;
+      renaming = true;
+      try {
+        const reply = await postJson(url, { title: renameInput.value });
+        applyRename(item.dataset.conversationId, reply);
+        closeDialog()?.opener.focus();
+        announce(t('renamed'));
+      } catch (err) {
+        const key = { empty_title: 'emptyTitle', too_long: 'titleTooLong', not_found: 'conversationNotFound' }[err.code] ?? 'renameFailed';
+        setRenameError(t(key));
+        renameInput.focus();
+      } finally {
+        renaming = false;
+      }
+    });
+    renameDialog?.querySelector('.dialog-cancel')?.addEventListener('click', cancelDialog);
+
+    // ---- Delete
+
+    function openDelete(link, item) {
+      const text = document.getElementById('delete-dialog-text');
+      if (text) text.textContent = t('deleteConfirmText', { title: item.dataset.title });
+      openDialog(deleteDialog, link, item);
+    }
+
+    async function remove({ item, opener, url }) {
+      const id = item.dataset.conversationId;
+      const title = item.dataset.title;
+      deleting.add(id);
+      try {
+        await postJson(url);
+      } catch (err) {
+        deleting.delete(id);
+        announce(t(err.code === 'not_found' ? 'conversationNotFound' : 'deleteFailed'));
+        opener.focus();
+        return;
+      }
+      if (currentId() === id) {
+        // The page shows a conversation that no longer exists: go to a new one.
+        setFlash(t('deleted', { title }));
+        const page = Number(sidebar.dataset.page) || 1;
+        location.assign(page > 1 ? `/?cpage=${page}` : '/');
+        return;
+      }
+      removeItem(item, true);
+      announce(t('deleted', { title }));
+    }
+
+    deleteDialog?.querySelector('form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (event.submitter?.value !== 'confirm') {
+        cancelDialog();
+        return;
+      }
+      const current = closeDialog();
+      if (current) remove(current);
+    });
+
+    for (const dialog of [renameDialog, deleteDialog]) {
+      dialog?.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        cancelDialog();
+      });
+      dialog?.addEventListener('close', () => { if (active?.dialog === dialog) cancelDialog(); });
+    }
+
+    // Links "Rename" / "Delete": a plain click opens the dialog; a modified
+    // click (new tab...) or a browser without <dialog> follows the link to
+    // the server page.
+    sidebar.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('a.rename-link, a.delete-link');
+      const item = link?.closest('li.conversation-item');
+      if (!link || !item) return;
+      const isRename = link.classList.contains('rename-link');
+      const dialog = isRename ? renameDialog : deleteDialog;
+      if (!canUse(dialog) || (isRename && (!renameForm || !renameInput))) return;
+      event.preventDefault();
+      if (isRename) openRename(link, item);
+      else openDelete(link, item);
+    });
+
+    if (!connection) return;
+    connection.on('renamed', (msg) => applyRename(msg.conversationId, msg));
+    connection.on('deleted', (msg) => {
+      if (deleting.has(msg.conversationId)) return;
+      const item = itemOf(msg.conversationId);
+      if (item) removeItem(item, item.contains(document.activeElement));
+      if (currentId() === msg.conversationId) announce(t('deletedElsewhere'));
+    });
+  }
+
   setupSidebar();
   setupCopyButtons();
 
@@ -619,6 +862,8 @@
     connection = createConnection(main.getAttribute('data-conversation-id') || null);
     setupChat(connection, main);
   }
+  setupConversationOptions(main, connection);
+  announceFlash();
 
   window.ChatPlayground = { t, announce, connection };
 })();

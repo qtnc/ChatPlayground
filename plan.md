@@ -34,16 +34,15 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 11 — Conversation list management** (the date in
-  each list item is already done).
-- Steps 1–10 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 12 — Model choice dialog.**
+- Steps 1–11 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
   WebSocket client with reconnection, subscriptions + hello/state,
   sending / answer / stop / errors / catch-up, Markdown rendering, message
-  dates, stats and reasoning, message and conversation pagination, tests
-  (78 passing).
+  dates, stats and reasoning, message and conversation pagination,
+  conversation rename / delete, tests (89 passing).
 
 ## Progress log
 
@@ -405,6 +404,81 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     the first message (e.g. `**test**`); could be stripped later.
   - Suggested-reply buttons agreed with the user: added to step 14.
 
+- 2026-11-27 — Step 11 done. No real request used.
+  - `chat.rename(id, title)` (whitespace collapsed, 1–200 chars, errors
+    `empty_title` / `too_long` / `not_found`; `updatedAt` kept, so the list
+    order does not change) and `chat.remove(id)` (stops a pending job
+    first; the stopped job then finds no conversation and does nothing).
+    Both run under the conversation lock and push `renamed {title,
+    documentTitle, optionsLabel}` / `deleted` to the subscribers.
+  - Routes: `POST /c/:id/rename` and `POST /c/:id/delete` (urlencoded
+    forms). With `Accept: application/json` (app.js) → `{ok: true, ...}`
+    or `{error}` 400/404; plain form → 303 to the `return` field
+    (`safeReturnUrl`; after a delete, `returnAfterDelete()` never goes back
+    to a page of the deleted conversation). Without JavaScript: `GET
+    /c/:id/rename?return=` = rename page (form; after an error it is shown
+    again with status 400, the typed value, `aria-invalid` and the error
+    text) and `GET /c/:id/delete?return=` = confirmation page.
+  - Sidebar item (`sidebarItem(ctx, c, {current, cpage, returnUrl})`):
+    `<li class="conversation-item" data-conversation-id data-title>`, link
+    `.conversation-link`, then `<details class="conversation-options">`
+    with summary "Options for “title”" (`conversationOptionsLabel()`) and
+    a list `ul.conversation-actions` of three links (user request, for
+    consistency): Open, Rename (`.rename-link` → rename page), Delete
+    (`.delete-link` → confirmation page), with `?return=` the current page.
+    "New conversation" link has class `new-conversation`. `#sidebar-empty`
+    is always rendered (hidden when the list has items). `optionDialogs()`
+    (in `layout()` on pages with a sidebar): `<dialog id="rename-dialog">`
+    (field `#rename-dialog-title` with `autofocus`, error
+    `#rename-dialog-error` `role="alert"`, Rename / Cancel) and
+    `<dialog id="delete-dialog">` (Cancel has `autofocus`).
+  - `app.js` `setupConversationOptions()`: a plain click on Rename/Delete
+    opens the modal dialog (a modified click, e.g. new tab, follows the
+    link); requests with fetch (`postJson(url)`). Rename dialog: title
+    selected; errors (empty, too long…) shown in the dialog, since the
+    live region is inert behind a modal dialog; success → dialog closed,
+    focus back on the Rename link, "Conversation renamed" announced,
+    summary label, H1 and `document.title` updated. Escape/Cancel → focus
+    back on the link that opened the dialog. Delete confirmed → item
+    removed, focus on the next item's link (else previous, else
+    "New conversation"), "Conversation “x” deleted" announced; for the
+    current conversation: announcement stored in sessionStorage
+    (`chatplayground.flash`), navigation to `/` (keeps `cpage`), announced
+    500 ms after the new page loads. Pushes from other tabs update texts
+    quietly; a deleted current conversation announces "This conversation
+    has been deleted". Dialog choices are taken from the form `submit`
+    (`event.submitter`), the Cancel button and the `cancel` event, not
+    from `close`, which Chrome dispatches late or not at all in a hidden
+    page.
+  - Tests: `test/conversations.test.js` (markup and unique ids, rename
+    JSON/redirect/errors, rename page, confirmation page, delete JSON/redirect, delete
+    with a pending `#slow` job). Existing tests adapted to the new classes.
+  - Checked in the browser pane with the mock, by keyboard: rename dialog
+    of the current conversation (empty title error, Escape, Cancel,
+    success), delete dialog (Escape, Cancel, confirm) of another one,
+    delete of the current one (lands on `/`, announcement; checked with the
+    first version, same code path).
+    Without JavaScript only covered by the HTTP tests.
+
+- 2026-11-27 — Step 11 revised after user feedback. No real request used.
+  - Language menu moved from the footer to the end of the `<header>`
+    (just before the sidebar; stays reachable when the sidebar is
+    collapsed) and rebuilt like the conversation options:
+    `languageMenu()` = `<details class="language-menu">`, summary
+    "Language: Français" (`language.summary`), list of languages; others
+    are links `GET /lang/<code>?return=<page>` (replaces `POST /lang`;
+    cookie + 303, `no-store`), the current one plain text. `<footer>`
+    removed (it only held the menu); grid rows `banner` / `sidebar main`.
+    `app.js` updates the links' `return` when the first message changes
+    the URL. Keys `language.label` / `language.submit` removed.
+  - Fix: the option dialogs were rendered between the sidebar and
+    `<main>`, which broke `.sidebar[hidden] + main` (a collapsed sidebar
+    did not give its width back); they now come after `<main>`, and a
+    test checks it.
+  - Checked in the browser pane: menu by keyboard, switch to English and
+    back on a conversation page (same URL), collapsed sidebar → main full
+    width.
+
 ---
 
 ## 0. Architecture overview
@@ -725,10 +799,10 @@ and reasoning display correctly with the mock and survive a page reload.
 in `config.json`, both paginations work and hide when unnecessary.
 
 ### Step 11 — Conversation list management
-- [ ] Sidebar: "New conversation" link + list of links (title + last message date).
-- [ ] Per item `<details><summary>Options for «title»</summary>`: open,
+- [x] Sidebar: "New conversation" link + list of links (title + last message date).
+- [x] Per item `<details><summary>Options for «title»</summary>`: open,
       rename (inline form), delete (confirmation).
-- [ ] Rename updates H1 and `<title>` when it is the current conversation;
+- [x] Rename updates H1 and `<title>` when it is the current conversation;
       deleting the current conversation goes to `/`.
 
 **Done when**: open / rename / delete work by keyboard with sensible focus

@@ -112,6 +112,24 @@ button {
 .conversation-list li { margin: 0.25rem 0; overflow-wrap: anywhere; }
 .conversation-date { display: block; color: var(--muted); font-size: 0.85rem; }
 .conversation-date::first-letter { text-transform: uppercase; }
+.conversation-item { padding-bottom: 0.25rem; border-bottom: 1px solid var(--border); }
+.conversation-options { font-size: 0.9rem; }
+.conversation-options summary { cursor: pointer; color: var(--muted); }
+.conversation-actions { list-style: none; margin: 0.25rem 0 0.25rem 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.conversation-actions li { margin: 0; }
+.confirm-dialog label, main form label[for="rename-title"] { display: block; }
+#rename-dialog-title, #rename-title { width: 100%; max-width: 30rem; box-sizing: border-box; margin: 0.25rem 0; font: inherit; }
+.field-error { color: var(--error); font-weight: bold; margin: 0.25rem 0; }
+
+.confirm-dialog {
+  max-width: min(30rem, calc(100vw - 2rem));
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+.confirm-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.confirm-dialog h2 { font-size: 1.2rem; margin-top: 0; }
+.dialog-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
 
 main {
   padding: 0.5rem 1rem 2rem;
@@ -182,26 +200,22 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 .live-status { margin-top: 1rem; color: var(--muted); }
 .live-status:empty { margin: 0; }
 
-.footer {
-  padding: 0.5rem 1rem;
-  border-top: 1px solid var(--border);
-}
-.language-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.language-menu { margin-left: auto; }
+.language-menu summary { cursor: pointer; }
+.language-list { list-style: none; margin: 0.25rem 0 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
 
 @media (min-width: 48em) {
   .page {
     display: grid;
     grid-template-columns: minmax(14rem, 20rem) 1fr;
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto 1fr;
     grid-template-areas:
       "banner banner"
-      "sidebar main"
-      "footer footer";
+      "sidebar main";
   }
   .banner { grid-area: banner; }
   .sidebar { grid-area: sidebar; border-bottom: 0; border-right: 1px solid var(--border); }
   main { grid-area: main; }
-  .footer { grid-area: footer; }
   /* Sidebar collapsed: main takes the whole width. */
   .sidebar[hidden] + main,
   .banner + main { grid-column: 1 / -1; grid-row: 2; }

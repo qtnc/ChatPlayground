@@ -112,7 +112,7 @@ test('messages: no pagination with a single page', async () => {
 });
 
 test('conversations: sorted newest first, paginated with ?cpage=N', async () => {
-  const titles = (body) => [...body.matchAll(/<li><a href="[^"]*"(?: aria-current="page")?><span class="conversation-title">(Conv \d)<\/span>/g)].map((m) => m[1]);
+  const titles = (body) => [...body.matchAll(/<a class="conversation-link" href="[^"]*"(?: aria-current="page")?><span class="conversation-title">(Conv \d)<\/span>/g)].map((m) => m[1]);
   const p1 = await get('/');
   assert.deepEqual(titles(p1.body), ['Conv 4', 'Conv 3']);
   assert.match(p1.body, /<nav class="pagination conversation-pagination" aria-label="Conversation list pages">/);
@@ -122,8 +122,8 @@ test('conversations: sorted newest first, paginated with ?cpage=N', async () => 
   const p2 = await get('/?cpage=2');
   assert.deepEqual(titles(p2.body), ['Conv 2', 'Conv 1']);
   // Links keep the list page; the first list page has no parameter.
-  assert.ok(p2.body.includes(`<a href="/c/${convs[2].id}?cpage=2"><span class="conversation-title">Conv 2</span>`));
-  assert.ok(p2.body.includes('<a href="/?cpage=2" aria-current="page">New conversation</a>'));
+  assert.ok(p2.body.includes(`<a class="conversation-link" href="/c/${convs[2].id}?cpage=2"><span class="conversation-title">Conv 2</span>`));
+  assert.ok(p2.body.includes('<a class="new-conversation" href="/?cpage=2" aria-current="page">New conversation</a>'));
   assert.match(p2.body, /<a href="\/">Previous page<\/a>/);
 
   const p3 = await get('/?cpage=3');

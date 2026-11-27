@@ -123,11 +123,18 @@ decisions here, propose a commit).
 - Server binds to 127.0.0.1 by default; no authentication for now.
 - README + LICENSE planned (last step).
 - `apiKeyFile` set to `""` or `null` means no key (no Authorization header), e.g. for the mock stub.
-- Page structure: skip link, `<header>` (app name + sidebar toggle),
-  `<nav>` sidebar (H2 "Conversations"), `<main>` (H1 = conversation
-  title, live region `#live-status` at its end), `<footer>` (language
-  menu). `<title>` = "title – ChatPlayground". Sidebar collapse state in
-  localStorage; without stored choice, collapsed on narrow screens.
+- Page structure: skip link, `<header>` (app name, sidebar toggle,
+  language menu), `<nav>` sidebar (H2 "Conversations"), `<main>` (H1 =
+  conversation title, live region `#live-status` at its end), then the
+  option dialogs; no `<footer>`. Nothing may sit between the sidebar and
+  `<main>` (CSS `.sidebar[hidden] + main`). `<title>` = "title –
+  ChatPlayground". Sidebar collapse state in localStorage; without stored
+  choice, collapsed on narrow screens.
+- Menus are built the same way (user request): `<details>` whose summary
+  names the current state ("Language: Français", "Options for «title»")
+  and a list of links; no `<select>`, no inline forms. Language links:
+  `GET /lang/<code>?return=` (cookie, redirect back); the current
+  language is plain text.
 - Client code: `window.ChatPlayground.announce(text)` is the only way to
   use the live region.
 - WebSocket: one subscription per socket (its page's conversation, via
@@ -142,3 +149,15 @@ decisions here, propose a commit).
 - Configuration: `config.json` (git-ignored) copied from `config.example.json`;
   every new option must be added to `DEFAULTS` in `server/config.js`, to
   its validation, and to `config.example.json`.
+- Conversation management: each sidebar item has a `<details>` "Options
+  for «title»" with three links (Open, Rename, Delete), never inline
+  forms. Without JavaScript Rename/Delete lead to a rename page and a
+  confirmation page (forms redirect to a `return` URL); with it they open
+  native modal `<dialog>`s (rename: focus in the field; delete: focus on
+  Cancel) and app.js posts with fetch (`Accept: application/json`).
+  Errors inside a modal dialog are shown in the dialog (`role="alert"`),
+  never through the live region (inert behind the modal).
+  Renaming keeps `updatedAt` (list order unchanged). Deleting stops a
+  pending request. Other tabs are notified with `renamed` / `deleted`.
+- Announcements meant for the next page (e.g. after deleting the current
+  conversation) go through the sessionStorage flash of app.js.

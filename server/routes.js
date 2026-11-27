@@ -1,16 +1,25 @@
 // HTTP routes (pages and form endpoints).
 
 import express from 'express';
-import { layout, sidebar, conversationTitle } from './views/layout.js';
-import { conversationBody, notFoundBody, errorBody } from './views/pages.js';
+import { layout, sidebar, conversationTitle, layoutTitle, conversationOptionsLabel } from './views/layout.js';
+import { conversationBody, notFoundBody, errorBody, deleteConfirmBody, renameBody } from './views/pages.js';
 import { LANG_COOKIE } from './i18n.js';
 import { paginate } from './pagination.js';
 import { displayOptions } from './views/messages.js';
 import { buildUrl } from './views/pagination.js';
+import { ChatError } from './chat.js';
+import { isValidId } from './storage/index.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
 const DEFAULT_MESSAGES_PER_PAGE = 20;
+
+/** After deleting a conversation, never go back to one of its pages. */
+export function returnAfterDelete(returnUrl, conversationId) {
+  const url = safeReturnUrl(returnUrl);
+  const own = `/c/${conversationId}`;
+  return url === own || url.startsWith(`${own}?`) || url.startsWith(`${own}/`) || url.startsWith(`${own}#`) ? '/' : url;
+}
 
 /** Only allow local redirect targets ("/path", not "//host" or "http://…"). */
 export function safeReturnUrl(value) {
@@ -87,12 +96,95 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, i
     });
   });
 
-  router.post('/lang', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
-    const lang = req.body?.lang;
+  // ---- Conversation management (rename / delete). Without JavaScript the
+  // sidebar links lead to a rename page and a delete confirmation page whose
+  // forms redirect (303) to the "return" page. app.js opens dialogs instead
+  // and posts with fetch and "Accept: application/json" to get JSON back:
+  // {ok: true, ...} or {error: code} with status 400/404.
+
+  const form = express.urlencoded({ extended: false, limit: '16kb' });
+  const wantsJson = (req) => req.accepts(['html', 'json']) === 'json';
+  const RENAME_ERRORS = { empty_title: 'rename.emptyTitle', too_long: 'rename.titleTooLong' };
+
+  async function findConversation(id) {
+    return isValidId(id) ? storage.getConversation(id) : null;
+  }
+
+  async function sendRenamePage(req, res, status, { conversation, value, error = null, returnUrl }) {
+    const title = req.t('rename.title');
+    send(req, res, status, {
+      title,
+      body: renameBody(req, { conversationId: conversation.id, value, error, returnUrl }),
+      sidebar: (await sidebarFor(req, undefined)).html,
+    });
+  }
+
+  router.get('/c/:id/rename', async (req, res) => {
+    const conversation = await findConversation(req.params.id);
+    if (!conversation) return sendNotFound(req, res, 'conversation');
+    await sendRenamePage(req, res, 200, { conversation, value: conversationTitle(req, conversation), returnUrl: safeReturnUrl(req.query.return) });
+  });
+
+  router.post('/c/:id/rename', form, async (req, res, next) => {
+    if (!chat) return next();
+    const returnUrl = safeReturnUrl(req.body?.return);
+    try {
+      const { conversation } = await chat.rename(req.params.id, req.body?.title);
+      if (!wantsJson(req)) return res.redirect(303, returnUrl);
+      res.json({
+        ok: true,
+        title: conversation.title,
+        documentTitle: layoutTitle(req, conversation.title),
+        optionsLabel: conversationOptionsLabel(req, conversation),
+      });
+    } catch (err) {
+      if (!(err instanceof ChatError)) throw err;
+      const status = err.code === 'not_found' ? 404 : 400;
+      if (wantsJson(req)) return res.status(status).json({ error: err.code });
+      const conversation = status === 404 ? null : await findConversation(req.params.id);
+      if (!conversation) return sendNotFound(req, res, 'conversation');
+      // The form again, with the typed value and the error.
+      const value = typeof req.body?.title === 'string' ? req.body.title : '';
+      await sendRenamePage(req, res, 400, { conversation, value, error: req.t(RENAME_ERRORS[err.code] ?? 'rename.invalid'), returnUrl });
+    }
+  });
+
+  router.get('/c/:id/delete', async (req, res) => {
+    const conversation = await findConversation(req.params.id);
+    if (!conversation) return sendNotFound(req, res, 'conversation');
+    const title = req.t('delete.title');
+    const returnUrl = safeReturnUrl(req.query.return);
+    send(req, res, 200, {
+      title,
+      body: deleteConfirmBody(req, { conversationId: conversation.id, title: conversationTitle(req, conversation), returnUrl }),
+      sidebar: (await sidebarFor(req, undefined)).html,
+    });
+  });
+
+  router.post('/c/:id/delete', form, async (req, res, next) => {
+    if (!chat) return next();
+    try {
+      await chat.remove(req.params.id);
+      if (!wantsJson(req)) return res.redirect(303, returnAfterDelete(req.body?.return, req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      if (!(err instanceof ChatError)) throw err;
+      const status = err.code === 'not_found' ? 404 : 400;
+      if (wantsJson(req)) return res.status(status).json({ error: err.code });
+      return sendNotFound(req, res, 'conversation');
+    }
+  });
+
+  // Language menu links: store the choice in a cookie, go back to the page.
+  // A GET with a side effect, acceptable for a display preference (links
+  // work everywhere, no form needed).
+  router.get('/lang/:code', (req, res) => {
+    const lang = req.params.code;
     if (i18n.supported.includes(lang)) {
       res.cookie(LANG_COOKIE, lang, { maxAge: ONE_YEAR_SECONDS * 1000, sameSite: 'lax', httpOnly: true, path: '/' });
     }
-    res.redirect(303, safeReturnUrl(req.body?.return));
+    res.set('Cache-Control', 'no-store');
+    res.redirect(303, safeReturnUrl(req.query.return));
   });
 
   router.use((req, res) => sendNotFound(req, res, 'page'));
