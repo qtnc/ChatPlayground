@@ -299,6 +299,43 @@
     const page = Number(messagesEl.dataset.page) || 1;
     const perPage = Number(messagesEl.dataset.perPage) || 20;
     const pageOf = (index) => Math.floor(index / perPage) + 1;
+    // Page of the conversation list shown in the sidebar, kept in links.
+    const cpage = Number.parseInt(new URLSearchParams(location.search).get('cpage'), 10) || 1;
+    const withCpage = (url) => (cpage > 1 ? `${url}${url.includes('?') ? '&' : '?'}cpage=${cpage}` : url);
+    let pageCount = Number(messagesEl.dataset.pageCount) || 1;
+
+    /**
+     * New number of messages. When the number of pages changes, the
+     * pagination markup (rendered by the server) is replaced.
+     */
+    function setMessageCount(count) {
+      messageCount = count;
+      const newPageCount = Math.max(1, Math.ceil(count / perPage));
+      if (newPageCount !== pageCount && conversationId) refreshPagination();
+    }
+
+    let paginationRequest = null;
+    async function refreshPagination() {
+      if (paginationRequest) return; // one at a time; re-checked when it ends
+      const id = conversationId;
+      try {
+        paginationRequest = connection.request('pagination', { conversationId: id, page, cpage });
+        const reply = await paginationRequest;
+        if (id !== conversationId) return;
+        for (const [elementId, markup] of [['pagination-top', reply.top], ['pagination-bottom', reply.bottom]]) {
+          const container = document.getElementById(elementId);
+          // Not replaced while it holds the focus (the focus would be lost).
+          if (container && !container.contains(document.activeElement)) container.innerHTML = markup;
+        }
+        pageCount = reply.pageCount;
+        messagesEl.dataset.pageCount = String(pageCount);
+      } catch {
+        return; // disconnected: the catch-up after reconnection calls it again
+      } finally {
+        paginationRequest = null;
+      }
+      if (Math.max(1, Math.ceil(messageCount / perPage)) !== pageCount) refreshPagination();
+    }
 
     /** Waiting state: stop button instead of send button; focus follows. */
     function setWaiting(on) {
@@ -316,7 +353,7 @@
     function showNewMessagesNotice(targetPage) {
       if (!newNotice || !conversationId) return null;
       const link = document.createElement('a');
-      link.href = `/c/${conversationId}?page=${targetPage}`;
+      link.href = withCpage(`/c/${conversationId}?page=${targetPage}`);
       link.textContent = t('newMessagesOnPage', { page: targetPage });
       newNotice.replaceChildren(link);
       newNotice.hidden = false;
@@ -335,14 +372,15 @@
         messagesEl.insertAdjacentHTML('beforeend', htmlText);
         el = document.getElementById(`message-${index}`);
       }
-      return el ? el.querySelector('h2') : null;
+      // A message continuing a display group has no heading: focus the message.
+      return el ? (el.querySelector(':scope > h2') ?? el) : null;
     }
 
-    /** Remove a displayed message; returns its text (user messages are plain text). */
+    /** Remove a displayed message; returns its Markdown source. */
     function removeMessage(index) {
       const el = document.getElementById(`message-${index}`);
       if (!el) return null;
-      const text = el.querySelector('.message-text')?.textContent ?? null;
+      const text = el.dataset.source ?? null;
       el.remove();
       return text;
     }
@@ -372,29 +410,30 @@
       conversationId = reply.conversationId;
       main.setAttribute('data-conversation-id', conversationId);
       connection.setConversationId(conversationId);
-      history.replaceState(null, '', reply.url);
+      const url = withCpage(reply.url);
+      history.replaceState(null, '', url);
       if (heading) heading.textContent = reply.title;
       document.title = reply.documentTitle;
       const returnInput = document.querySelector('.language-form input[name="return"]');
-      if (returnInput) returnInput.value = reply.url;
+      if (returnInput) returnInput.value = url;
 
       const sidebar = document.getElementById('sidebar');
       if (!sidebar) return;
       for (const current of sidebar.querySelectorAll('[aria-current="page"]')) current.removeAttribute('aria-current');
+      // The new conversation is the newest: it belongs to the first list page.
+      if ((Number(sidebar.dataset.page) || 1) !== 1) return;
       let list = sidebar.querySelector('.conversation-list');
       if (!list) {
-        sidebar.querySelector('#sidebar-empty')?.remove();
+        const empty = sidebar.querySelector('#sidebar-empty');
         list = document.createElement('ul');
         list.className = 'conversation-list';
-        sidebar.append(list);
+        if (empty) empty.replaceWith(list);
+        else sidebar.append(list);
       }
-      const item = document.createElement('li');
-      const link = document.createElement('a');
-      link.href = reply.url;
-      link.textContent = reply.title;
-      link.setAttribute('aria-current', 'page');
-      item.append(link);
-      list.prepend(item);
+      if (reply.sidebarItem) list.insertAdjacentHTML('afterbegin', reply.sidebarItem);
+      // Keep one page of items (the pagination links update on the next page load).
+      const listPerPage = Number(sidebar.dataset.perPage) || 0;
+      while (listPerPage > 0 && list.children.length > listPerPage) list.lastElementChild.remove();
     }
 
     async function submit() {
@@ -418,7 +457,7 @@
         const reply = await connection.request('send', { conversationId, text });
         if (prompt.value === text) prompt.value = '';
         if (reply.created) adoptConversation(reply);
-        messageCount = Math.max(messageCount, reply.messageCount);
+        setMessageCount(Math.max(messageCount, reply.messageCount));
         insertMessage(reply.index, reply.html);
         announce(t('messageSent'));
       } catch (err) {
@@ -454,7 +493,7 @@
     // Message sent from another tab on the same conversation.
     connection.on('userMessage', (msg) => {
       if (!mine(msg)) return;
-      messageCount = Math.max(messageCount, msg.messageCount);
+      setMessageCount(Math.max(messageCount, msg.messageCount));
       removeErrors();
       insertMessage(msg.index, msg.html);
       setWaiting(true);
@@ -462,7 +501,7 @@
 
     connection.on('answer', (msg) => {
       if (!mine(msg)) return;
-      messageCount = Math.max(messageCount, msg.messageCount);
+      setMessageCount(Math.max(messageCount, msg.messageCount));
       setWaiting(false);
       const target = insertMessage(msg.index, msg.html);
       announce(t('answerReceived'));
@@ -472,7 +511,7 @@
     connection.on('stopped', (msg) => {
       if (!mine(msg)) return;
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
-      messageCount = msg.messageCount;
+      setMessageCount(msg.messageCount);
       setWaiting(false);
       restoreText(msg.text);
       announce(t('requestStopped'));
@@ -481,7 +520,7 @@
     connection.on('error', (msg) => {
       if (!mine(msg)) return;
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
-      if (typeof msg.messageCount === 'number') messageCount = msg.messageCount;
+      if (typeof msg.messageCount === 'number') setMessageCount(msg.messageCount);
       setWaiting(false);
       restoreText(msg.text);
       removeErrors();
@@ -506,7 +545,7 @@
               target = el;
             }
           }
-          messageCount = reply.messageCount;
+          setMessageCount(reply.messageCount);
         } catch {
           return; // connection lost again: the next hello retries
         }
@@ -514,7 +553,7 @@
         // The request ended (stop or error) while we were disconnected.
         let text = null;
         for (let i = messageCount - 1; i >= state.messageCount; i--) text = removeMessage(i) ?? text;
-        messageCount = state.messageCount;
+        setMessageCount(state.messageCount);
         if (wasWaiting && !state.pending) restoreText(text);
       }
       setWaiting(state.pending);
@@ -533,7 +572,44 @@
     });
   }
 
+  // ---- Copy button of each message (in its details): copies the Markdown
+  // source kept in data-source. Delegated, so inserted messages work too.
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // No Clipboard API (e.g. plain http on another host): older method.
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      const previousFocus = document.activeElement;
+      document.body.append(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      area.remove();
+      previousFocus?.focus?.();
+      return ok;
+    }
+  }
+
+  function setupCopyButtons() {
+    document.documentElement.classList.add('js');
+    document.addEventListener('click', async (event) => {
+      const button = event.target.closest?.('.copy-button');
+      if (!button) return;
+      const message = button.closest('.message');
+      const ok = message ? await copyText(message.dataset.source ?? '') : false;
+      announce(t(ok ? 'copied' : 'copyFailed'));
+    });
+  }
+
   setupSidebar();
+  setupCopyButtons();
 
   // Chat pages carry data-conversation-id on <main> ("" = new conversation);
   // other pages (404…) have no WebSocket.

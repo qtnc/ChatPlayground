@@ -2,6 +2,26 @@
 
 import { html } from './html.js';
 import { renderMessages } from './messages.js';
+import { renderPagination, buildUrl } from './pagination.js';
+
+/**
+ * Pagination of the messages, rendered above ("top") and below ("bottom")
+ * the messages. Empty when there is a single page.
+ * @param {object} ctx {t}
+ * @param {object} p paginate() result
+ * @param {object} options
+ * @param {string|null} options.conversationId null on the new conversation page
+ * @param {number} [options.cpage] page of the conversation list (kept in links)
+ * @param {"top"|"bottom"} options.position
+ */
+export function messagePagination(ctx, p, { conversationId, cpage = 1, position }) {
+  if (!conversationId) return '';
+  return renderPagination(ctx, p, {
+    label: ctx.t(position === 'top' ? 'pagination.messagesTop' : 'pagination.messagesBottom'),
+    hrefFor: (page) => buildUrl(`/c/${conversationId}`, { page, cpage: cpage > 1 ? cpage : null }),
+    className: 'message-pagination',
+  });
+}
 
 /**
  * Conversation page: H1 = title, messages of the displayed page, waiting
@@ -9,17 +29,25 @@ import { renderMessages } from './messages.js';
  * @param {object} req
  * @param {object} options
  * @param {string} options.title
- * @param {Array} [options.messages] stored messages of the displayed page
+ * @param {Array} [options.messages] all stored messages of the conversation
+ * @param {object} [options.display] displayOptions() of messages.js
  * @param {object} [options.pagination] paginate() result for the messages
  * @param {boolean} [options.pending] a request is in progress: rendered in
  *   the waiting state (stop button visible, send button hidden)
  * @param {string} [options.promptText] initial text of the prompt textarea
+ * @param {string|null} [options.conversationId]
+ * @param {number} [options.cpage] page of the conversation list (kept in links)
  */
-export function conversationBody(req, { title, messages = [], pagination = null, pending = false, promptText = '' }) {
-  const p = pagination ?? { page: 1, pageCount: 1, perPage: 20, total: 0, start: 0 };
+export function conversationBody(req, {
+  title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1,
+}) {
+  const p = pagination ?? { page: 1, pageCount: 1, perPage: 20, total: 0, start: 0, end: 0 };
+  const nav = (position) => messagePagination(req, p, { conversationId, cpage, position });
   return html`<h1 id="conversation-title">${title}</h1>
+<div id="pagination-top">${nav('top')}</div>
 <div id="messages" class="messages" data-page="${p.page}" data-page-count="${p.pageCount}" data-per-page="${p.perPage}" data-message-count="${p.total}">
-${renderMessages(req, messages, p.start)}</div>
+${renderMessages(req, messages, p.start, p.end, display)}</div>
+<div id="pagination-bottom">${nav('bottom')}</div>
 <p id="new-messages-notice" class="notice" hidden></p>
 <p id="waiting-notice" class="notice waiting-notice"${pending ? '' : html` hidden`}>${req.t('prompt.waiting')}</p>
 <form id="prompt-form" class="prompt-form" method="post" action="#">

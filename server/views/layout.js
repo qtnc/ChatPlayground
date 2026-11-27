@@ -2,6 +2,8 @@
 // sidebar (<nav>), <main>, footer (language menu). Every page goes through it.
 
 import { html, jsonForScript } from './html.js';
+import { renderPagination, buildUrl } from './pagination.js';
+import { formatDate } from './messages.js';
 
 /** Language menu: works without JavaScript (POST /lang, then redirect back). */
 export function languageForm(req, languages) {
@@ -28,22 +30,43 @@ export function conversationTitle(req, conversation) {
 }
 
 /**
- * Sidebar content. The full list management (dates, options, pagination)
- * comes in steps 10-11; for now: "New conversation" + first page of links.
+ * One item of the conversation list: link "title, date of the last message"
+ * (the comma is only heard: the date is on its own line visually).
+ * @param {object} ctx {t, locale, formatLocale}
+ * @param {object} c summary {id, title, updatedAt}
+ * @param {object} [options]
+ * @param {boolean} [options.current] aria-current="page"
+ * @param {number} [options.cpage] list page, kept in the link when > 1
+ */
+export function sidebarItem(ctx, c, { current = false, cpage = 1 } = {}) {
+  const date = formatDate(ctx, c.updatedAt);
+  return html`<li><a href="${buildUrl(`/c/${c.id}`, { cpage: cpage > 1 ? cpage : null })}"${current ? html` aria-current="page"` : ''}><span class="conversation-title">${conversationTitle(ctx, c)}</span>${date ? html`<span class="visually-hidden">, </span><time class="conversation-date" datetime="${c.updatedAt}">${date}</time>` : ''}</a></li>
+`;
+}
+
+/**
+ * Sidebar content: "New conversation" + one page of conversation links
+ * (newest first) + pagination. Dates and options come in step 11.
  * @param {object} req
  * @param {object} options
  * @param {Array} options.conversations summaries {id, title, updatedAt}
  * @param {string|null} options.currentId id of the conversation shown in main
+ * @param {object} [options.pagination] paginate() result of the list
+ * @param {(page: number) => string} [options.hrefFor] URL showing another
+ *   page of the list (same main content)
  */
-export function sidebar(req, { conversations = [], currentId = null }) {
-  return html`<nav id="sidebar" class="sidebar" aria-labelledby="sidebar-heading">
+export function sidebar(req, { conversations = [], currentId = null, pagination = null, hrefFor = null }) {
+  const page = pagination?.page ?? 1;
+  // The list page is kept when following a link from the sidebar.
+  const keep = { cpage: page > 1 ? page : null };
+  return html`<nav id="sidebar" class="sidebar" aria-labelledby="sidebar-heading" data-page="${page}" data-per-page="${pagination?.perPage ?? ''}">
 <h2 id="sidebar-heading">${req.t('sidebar.heading')}</h2>
-<p><a href="/"${currentId === null ? html` aria-current="page"` : ''}>${req.t('sidebar.new')}</a></p>
+<p><a href="${buildUrl('/', keep)}"${currentId === null ? html` aria-current="page"` : ''}>${req.t('sidebar.new')}</a></p>
 ${conversations.length === 0
     ? html`<p id="sidebar-empty">${req.t('sidebar.empty')}</p>`
     : html`<ul class="conversation-list">
-${conversations.map((c) => html`<li><a href="/c/${c.id}"${c.id === currentId ? html` aria-current="page"` : ''}>${conversationTitle(req, c)}</a></li>
-`)}</ul>`}
+${conversations.map((c) => sidebarItem(req, c, { current: c.id === currentId, cpage: page }))}</ul>`}
+${hrefFor ? renderPagination(req, pagination, { label: req.t('pagination.conversations'), hrefFor, className: 'conversation-pagination' }) : ''}
 </nav>`;
 }
 

@@ -54,7 +54,7 @@ test('new conversation page (English)', async () => {
   assert.match(body, /<h1 id="conversation-title">New conversation<\/h1>/);
   assert.match(body, /<a class="skip-link" href="#prompt">Skip to the message box<\/a>/);
   assert.match(body, /<label for="prompt">Your message<\/label>\s*<textarea id="prompt"/);
-  assert.match(body, /<nav id="sidebar" class="sidebar" aria-labelledby="sidebar-heading">\s*<h2 id="sidebar-heading">Conversations<\/h2>/);
+  assert.match(body, /<nav id="sidebar" class="sidebar" aria-labelledby="sidebar-heading" data-page="1" data-per-page="25">\s*<h2 id="sidebar-heading">Conversations<\/h2>/);
   assert.match(body, /<a href="\/" aria-current="page">New conversation<\/a>/);
   assert.match(body, /<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>Conversation list<\/button>/);
   // Newest first, titles escaped.
@@ -80,7 +80,7 @@ test('existing conversation page', async () => {
   checkLandmarks(body);
   assert.match(body, /<title>Recipe ideas – ChatPlayground<\/title>/);
   assert.match(body, /<h1 id="conversation-title">Recipe ideas<\/h1>/);
-  assert.ok(body.includes(`<a href="/c/${existing.id}" aria-current="page">Recipe ideas</a>`));
+  assert.ok(body.includes(`<a href="/c/${existing.id}" aria-current="page"><span class="conversation-title">Recipe ideas</span><span class="visually-hidden">, </span><time class="conversation-date" datetime="2026-11-27T10:00:00.000Z">`));
   assert.match(body, /<a href="\/">New conversation<\/a>/, '"New conversation" not current');
   assert.ok(body.includes(`<main id="main" tabindex="-1" data-conversation-id="${existing.id}">`));
   assert.ok((await get('/')).body.includes('<main id="main" tabindex="-1" data-conversation-id="">'));

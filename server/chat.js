@@ -5,7 +5,7 @@
 // the conversation.
 
 import { randomUUID } from 'node:crypto';
-import { renderMessage, renderError } from './views/messages.js';
+import { renderMessageAt, renderError, displayOptions } from './views/messages.js';
 import { LlmError } from './llm.js';
 
 export const MAX_MESSAGE_LENGTH = 200_000;
@@ -59,6 +59,7 @@ export function defaultSettings(config) {
  * @param {(conversationId: string, build: (ctx) => object) => void} deps.notify
  */
 export function createChat({ config, storage, jobs, llm, notify }) {
+  const display = displayOptions(config);
   const locks = new Map(); // conversationId -> tail promise
   const finishing = new Set(); // promises of jobs not fully handled yet
 
@@ -175,7 +176,7 @@ export function createChat({ config, storage, jobs, llm, notify }) {
       notify(id, (ctx) => ({
         type: 'answer', conversationId: id, index: answerIndex,
         messageCount: conversation.messages.length,
-        html: String(renderMessage(ctx, answer, answerIndex)),
+        html: String(renderMessageAt(ctx, conversation.messages, answerIndex, display)),
       }));
       return;
     }
@@ -218,7 +219,8 @@ export function createChat({ config, storage, jobs, llm, notify }) {
 
   /**
    * Messages from index `from` (catching up after a reconnection).
-   * @returns {Promise<{messageCount, messages: Array<{index, message}>}>}
+   * @returns {Promise<{messageCount, messages: Array<{index, message}>, all: Array}>}
+   *   all: every message of the conversation (for display grouping)
    */
   async function messagesFrom(conversationId, from) {
     const conversation = await storage.getConversation(conversationId);
@@ -227,6 +229,7 @@ export function createChat({ config, storage, jobs, llm, notify }) {
     return {
       messageCount: conversation.messages.length,
       messages: conversation.messages.slice(start).map((message, i) => ({ index: start + i, message })),
+      all: conversation.messages,
     };
   }
 

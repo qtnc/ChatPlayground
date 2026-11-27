@@ -3,10 +3,28 @@
 // `ctx` is anything with `t(key, params)` and `locale` (an express request,
 // or the per-socket context built in ws.js).
 //
-// Step 8: plain text content. Markdown, dates, stats, reasoning and grouping
-// of consecutive same-role messages come in step 9.
+// Layout of one message:
+//   <div class="message message-<role>" id="message-N">
+//     <h2>N. Your message | Assistant, date</h2>  (omitted in a continued group)
+//     [assistant] <details class="reasoning"> (reasoning, collapsed)
+//     <div class="message-content markdown"> (user messages: line breaks kept)
+//     <details class="message-details"> "Details of message N": copy button
+//       (shown by app.js), [assistant] model, system prompt, and a list:
+//       tokens, cost, duration
+// data-source holds the Markdown source (copy, text restored on stop).
+//
+// Consecutive messages of the same role (possible later with tools) form one
+// display group: only the first one has a heading; storage keeps them apart.
+// A group never spans two pages (the first message of a page has a heading).
 
-import { html } from './html.js';
+import { html, raw } from './html.js';
+import { renderMarkdown } from '../markdown.js';
+import { normalizeUsage } from '../llm.js';
+
+/** Display options from the server config. */
+export function displayOptions(config = {}) {
+  return { showReasoning: config.showReasoning ?? true, perPage: config.messagesPerPage ?? 20 };
+}
 
 /** Text of a message content (string, or array of parts as in the API). */
 export function contentText(content) {
@@ -22,30 +40,184 @@ export function messageText(message) {
   return contentText(message.raw ? message.raw.content : message.content);
 }
 
+/** Reasoning text returned with an assistant message, or null. */
+export function reasoningText(message) {
+  const r = message.raw;
+  if (!r) return null;
+  if (typeof r.reasoning === 'string' && r.reasoning.trim()) return r.reasoning;
+  if (Array.isArray(r.reasoning_details)) {
+    const text = r.reasoning_details
+      .map((d) => (typeof d?.text === 'string' ? d.text : typeof d?.summary === 'string' ? d.summary : ''))
+      .filter(Boolean)
+      .join('\n\n');
+    if (text.trim()) return text;
+  }
+  return null;
+}
+
 /** Page (1-based) holding the message at `index`. */
 export function pageOfIndex(index, perPage) {
   return Math.floor(index / perPage) + 1;
 }
 
+/** True if the message at `index` continues the group of the previous one. */
+export function isContinued(messages, index, perPage = Infinity) {
+  if (index <= 0) return false;
+  const previous = messages[index - 1];
+  if (!previous || previous.role !== messages[index]?.role) return false;
+  return pageOfIndex(index - 1, perPage) === pageOfIndex(index, perPage);
+}
+
+const DAY_MS = 24 * 3600 * 1000;
+
+/** Calendar days between two dates in the server time zone (b - a). */
+export function calendarDaysBetween(a, b) {
+  const day = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((day(b) - day(a)) / DAY_MS);
+}
+
+/**
+ * Localised date and time of an ISO date, or null. Uses ctx.formatLocale
+ * (regional variant from the browser) and the server time zone.
+ * Recent dates are relative to ctx.now (default: now):
+ *   today 17:43 / yesterday 19:11 / friday 13:38 (2 to 6 days ago: a weekday
+ *   name never means today) / 27.11.2026 16:58 (older, or in the future)
+ * Texts start in lower case (they follow a comma in headings; the sidebar
+ * capitalises them with CSS).
+ */
+export function formatDate(ctx, iso) {
+  if (typeof iso !== 'string') return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const locale = ctx.formatLocale ?? ctx.locale;
+  const days = calendarDaysBetween(date, ctx.now ?? new Date());
+  if (days >= 0 && days <= 6) {
+    const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date);
+    if (days === 0) return ctx.t('date.today', { time });
+    if (days === 1) return ctx.t('date.yesterday', { time });
+    const weekday = new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(date);
+    return ctx.t('date.weekday', { weekday, time });
+  }
+  return new Intl.DateTimeFormat(locale, {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(date);
+}
+
+const numberLocale = (ctx) => ctx.formatLocale ?? ctx.locale;
+
+function formatNumber(ctx, n) {
+  return new Intl.NumberFormat(numberLocale(ctx)).format(n);
+}
+
+/** Cost in USD with at most 3 significant digits ($0.000123, $1.23, $0). */
+export function formatCost(ctx, cost) {
+  return new Intl.NumberFormat(numberLocale(ctx), {
+    style: 'currency', currency: 'USD', maximumSignificantDigits: 3,
+  }).format(cost);
+}
+
+function formatSeconds(ctx, ms) {
+  return new Intl.NumberFormat(numberLocale(ctx), { maximumFractionDigits: 1 }).format(ms / 1000);
+}
+
+/**
+ * Statistics of an assistant message (available values only).
+ * @returns {{info: string[], list: string[]}} plain texts (escaped when
+ *   rendered): info = model, system prompt; list = tokens, cost, duration
+ */
+export function messageStats(ctx, message) {
+  const info = [];
+  const list = [];
+  if (message.role === 'user') return { info, list };
+  if (message.model) {
+    info.push(message.provider
+      ? ctx.t('stats.modelProvider', { model: message.model, provider: message.provider })
+      : ctx.t('stats.model', { model: message.model }));
+  }
+  if (message.systemPromptName) info.push(ctx.t('stats.systemPrompt', { name: message.systemPromptName }));
+  const u = normalizeUsage(message.usage);
+  if (u) {
+    const parts = [];
+    if (u.promptTokens !== null) parts.push(ctx.t('stats.tokensIn', { n: formatNumber(ctx, u.promptTokens) }));
+    if (u.completionTokens !== null) parts.push(ctx.t('stats.tokensOut', { n: formatNumber(ctx, u.completionTokens) }));
+    if (u.cachedTokens) parts.push(ctx.t('stats.tokensCached', { n: formatNumber(ctx, u.cachedTokens) }));
+    if (u.cacheWriteTokens) parts.push(ctx.t('stats.tokensCacheWrite', { n: formatNumber(ctx, u.cacheWriteTokens) }));
+    if (u.reasoningTokens) parts.push(ctx.t('stats.tokensReasoning', { n: formatNumber(ctx, u.reasoningTokens) }));
+    if (parts.length) list.push(ctx.t('stats.tokens', { list: parts.join(', ') }));
+  }
+  const cost = typeof message.cost === 'number' ? message.cost : u?.cost ?? null;
+  if (cost !== null && Number.isFinite(cost)) list.push(ctx.t('stats.cost', { cost: formatCost(ctx, cost) }));
+  if (typeof message.durationMs === 'number') list.push(ctx.t('stats.duration', { seconds: formatSeconds(ctx, message.durationMs) }));
+  return { info, list };
+}
+
+/** Heading text: "1. Your message, 27.11.2026 16:58". */
+export function messageHeading(ctx, message, index) {
+  const role = ctx.t(message.role === 'user' ? 'message.user' : 'message.assistant');
+  const date = formatDate(ctx, message.date);
+  return date
+    ? ctx.t('message.heading', { n: index + 1, role, date })
+    : ctx.t('message.headingNoDate', { n: index + 1, role });
+}
+
 /**
  * One message.
- * @param {object} ctx {t}
+ * @param {object} ctx {t, locale, formatLocale}
  * @param {object} message stored message
  * @param {number} index position in the conversation (0-based)
+ * @param {object} [options]
+ * @param {boolean} [options.showReasoning] display returned reasoning
+ * @param {boolean} [options.continued] continues the group of the previous
+ *   message: no heading (the message itself is the focus target)
  */
-export function renderMessage(ctx, message, index) {
+export function renderMessage(ctx, message, index, { showReasoning = true, continued = false } = {}) {
   const role = message.role === 'user' ? 'user' : 'assistant';
-  const heading = ctx.t(role === 'user' ? 'message.user' : 'message.assistant');
-  return html`<div class="message message-${role}" id="message-${index}" data-index="${index}" data-role="${role}">
-<h2 id="message-${index}-heading" tabindex="-1">${heading}</h2>
-<div class="message-content message-text">${messageText(message)}</div>
+  const text = messageText(message);
+  const reasoning = role === 'assistant' && showReasoning ? reasoningText(message) : null;
+  const { info, list } = messageStats(ctx, message);
+  const date = formatDate(ctx, message.date);
+  const heading = continued
+    ? ''
+    : html`<h2 id="message-${index}-heading" tabindex="-1">${messageHeading(ctx, message, index)}</h2>
+`;
+  // A continued message has no heading: its date goes in the details.
+  const continuedDate = continued && date
+    ? html`<p><time datetime="${message.date}">${date}</time></p>
+` : '';
+  return html`<div class="message message-${role}${continued ? ' message-continued' : ''}" id="message-${index}" data-index="${index}" data-role="${role}" data-source="${text}"${continued ? html` tabindex="-1"` : ''}>
+${heading}${reasoning ? html`<details class="reasoning">
+<summary>${ctx.t('message.reasoning')}</summary>
+<div class="reasoning-content markdown">${raw(renderMarkdown(reasoning))}</div>
+</details>
+` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user' }))}</div>
+<details class="message-details">
+<summary>${ctx.t('message.details', { n: index + 1 })}</summary>
+${continuedDate}<p class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button></p>
+${info.map((line) => html`<p class="message-info">${line}</p>
+`)}${list.length ? html`<ul class="message-stats">
+${list.map((line) => html`<li>${line}</li>
+`)}</ul>
+` : ''}</details>
 </div>
 `;
 }
 
-/** Messages of one page. */
-export function renderMessages(ctx, messages, start) {
-  return messages.map((m, i) => renderMessage(ctx, m, start + i));
+/**
+ * Message at `index` of a conversation, grouped with its predecessor if needed.
+ * @param {object} [options] displayOptions()
+ */
+export function renderMessageAt(ctx, messages, index, options = {}) {
+  return renderMessage(ctx, messages[index], index, {
+    showReasoning: options.showReasoning,
+    continued: isContinued(messages, index, options.perPage),
+  });
+}
+
+/** Messages allMessages[start..end) (one page). */
+export function renderMessages(ctx, allMessages, start, end, options = {}) {
+  const out = [];
+  for (let i = start; i < end; i++) out.push(renderMessageAt(ctx, allMessages, i, options));
+  return out;
 }
 
 const ERROR_SUMMARY_KEYS = {

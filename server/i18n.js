@@ -58,6 +58,22 @@ export function detectLocale(supported, { cookie, acceptLanguage } = {}) {
   return DEFAULT_LOCALE;
 }
 
+/**
+ * Locale used to format dates and numbers: the browser's most preferred
+ * regional variant of the interface language (fr + "fr-CH" -> "fr-CH",
+ * 27.11.2026), else the interface language itself.
+ */
+export function detectFormatLocale(locale, acceptLanguage) {
+  for (const tag of parseAcceptLanguage(acceptLanguage)) {
+    if (tag.split('-')[0] !== locale) continue;
+    try {
+      const [canonical] = Intl.getCanonicalLocales(tag);
+      if (canonical) return canonical;
+    } catch { /* invalid tag */ }
+  }
+  return locale;
+}
+
 /** Minimal cookie header parser. */
 export function parseCookies(header) {
   const cookies = {};
@@ -106,10 +122,11 @@ export function createI18n(locales = loadLocales()) {
     return supported.map((code) => ({ code, name: locales.get(code)['language.name'] ?? code }));
   }
 
-  /** Express middleware: sets req.locale and req.t(key, params). */
+  /** Express middleware: sets req.locale, req.formatLocale and req.t(key, params). */
   function middleware(req, res, next) {
     const cookies = parseCookies(req.headers.cookie);
     req.locale = detectLocale(supported, { cookie: cookies[LANG_COOKIE], acceptLanguage: req.headers['accept-language'] });
+    req.formatLocale = detectFormatLocale(req.locale, req.headers['accept-language']);
     req.t = (key, params) => t(req.locale, key, params);
     res.vary('Accept-Language');
     res.vary('Cookie');

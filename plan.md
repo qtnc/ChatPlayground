@@ -34,16 +34,16 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 9 — Message display and Markdown.**
-- Steps 1–8 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 11 — Conversation list management** (the date in
+  each list item is already done).
+- Steps 1–10 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
   WebSocket client with reconnection, subscriptions + hello/state,
-  sending / answer / stop / errors / catch-up, tests (61 passing).
-  Messages are still displayed as plain text (Markdown in step 9) and the
-  pagination links are missing (step 10). `llm` and `jobs` are not wired into
-  `server/index.js` yet (done in steps 7–8).
+  sending / answer / stop / errors / catch-up, Markdown rendering, message
+  dates, stats and reasoning, message and conversation pagination, tests
+  (78 passing).
 
 ## Progress log
 
@@ -309,6 +309,101 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     of an answer that arrived during a pure network loss (covered by the
     `messages` test only). `.claude/launch.json` gained a `mock` config
     (`--slow 8000`).
+- 2026-11-27 — Step 9 done. No real request used.
+  - `server/markdown.js`: one markdown-it instance (`html: false`,
+    `linkify: true`, no typographer); headings shifted +2 capped at H6
+    (`shiftHeadingTag`); links get `rel="noopener noreferrer"` and open in
+    the same tab (no `target`). `renderMarkdown(text)` returns a string to
+    wrap with `raw()`.
+  - `server/views/messages.js`: message = H2, then the date on its own line
+    (`<p class="message-date"><time datetime>`, `Intl` medium date + short
+    time in the page language, server time zone), then for assistants the
+    collapsed reasoning `<details class="reasoning">` (Markdown; from
+    `raw.reasoning`, else the texts/summaries of `raw.reasoning_details`),
+    the Markdown content (`.message-content.markdown`) and
+    `<div class="message-stats">` with one `<p>` per available value: model
+    (+ provider), system prompt name, tokens (in, out, cached, written to
+    cache, reasoning; zero cache/reasoning counts omitted), cost (USD, 3
+    significant digits), duration. User messages stay plain text
+    (`.message-text`, pre-wrap; `app.js` reads it back to restore the
+    textarea).
+  - Grouping: `isContinued(messages, index, perPage)`; a continued message
+    has no H2, class `message-continued` and `tabindex="-1"` (it is the
+    focus target instead of the heading); a group never spans two pages.
+    Rendering now goes through `renderMessageAt(ctx, allMessages, index,
+    displayOptions(config))` everywhere (page, `accepted`/`userMessage`,
+    `answer`, `messages`); `chat.messagesFrom()` also returns `all`.
+    `displayOptions(config)` = `{showReasoning, perPage}`.
+  - Tables are left with their default display (no `display: block`, which
+    drops table semantics in some browsers).
+  - Tests: `test/messages.test.js` (heading shift, escaping of raw HTML,
+    dangerous links, rel, stats en/fr, reasoning, grouping).
+  - Checked in the browser pane with the mock (`#reasoning`): live fragment
+    and reloaded page identical (date, reasoning collapsed, stats).
+- 2026-11-27 — Step 10 done. No real request used.
+  - `server/views/pagination.js`: `buildUrl(path, params)` (null params
+    omitted) and `renderPagination(ctx, p, {label, hrefFor, className})`:
+    `<nav class="pagination" aria-label>` with "Page X of Y" then a list
+    First / Previous / Next / Last; links leading to the current page are
+    `<span class="pagination-current">`; nothing rendered for one page.
+  - Messages: nav above and below the messages (labels "Message pages,
+    top/bottom"), inside always-present containers `#pagination-top` /
+    `#pagination-bottom` (`messagePagination()` in `pages.js`). Links are
+    `/c/<id>?page=N`, plus `cpage` when the list is not on its first page.
+  - Conversations: `?cpage=N` on any page; the sidebar `<nav>` carries
+    `data-page` / `data-per-page` and ends with a nested pagination nav
+    ("Conversation list pages") whose links stay on the current page (and
+    keep an explicit `?page`). Sidebar links (conversations, "New
+    conversation") keep `cpage` when > 1.
+  - WebSocket: new request `pagination {conversationId, page, cpage}` →
+    `{pageCount, top, bottom}`. `app.js` `setMessageCount()` requests it
+    when the number of pages changes (answer, stop, error, catch-up) and
+    replaces the containers, unless the focus is inside one. A first
+    message adds the sidebar item only on list page 1 and trims the list to
+    `data-per-page` (the list pagination itself updates on the next load).
+  - Tests: `test/pagination.test.js` (component, `buildUrl`, routes with 3
+    messages / 2 conversations per page, links keeping page/cpage),
+    `pagination` request in `test/ws.test.js`.
+  - Checked in the browser pane (4 messages / 2 conversations per page):
+    the nav appears live when the answer opens page 2 ("Nouveaux messages
+    en page 2" focused), sidebar page 2 links keep `cpage`.
+- 2026-11-27 — Steps 9–10 revised after user feedback. No real request used.
+  - User messages rendered as Markdown (`renderMarkdown(text, {breaks:
+    true})`: a typed line break stays one). The Markdown source is kept in
+    `data-source` on `.message` (copy, and text restored by `app.js` on
+    catch-up removal; `.message-text` and `.message-date` are gone).
+  - H2 = `message.heading` "{n}. {role}, {date}" (`messageHeading()`).
+    A continued message (no heading) shows its date inside its details.
+  - `<details class="message-details">` after the content, summary
+    "Details of message N": Copy button (`.copy-button`, shown only when
+    `app.js` adds the `js` class to `<html>`; Clipboard API with an
+    `execCommand('copy')` fallback; announces "Copied to the clipboard" /
+    "Could not copy"; focus stays on the button), then for assistants
+    `<p class="message-info">` model (+ provider) and system prompt, and
+    `<ul class="message-stats">` tokens / cost / duration.
+    `statsLines()` replaced by `messageStats()` → `{info, list}`.
+  - `detectFormatLocale(locale, acceptLanguage)` in `i18n.js`:
+    `req.formatLocale` and `socket.ctx.formatLocale`, used for dates,
+    numbers and costs. Date format: 2-digit day/month, year, hour:minute.
+  - Sidebar: `sidebarItem(ctx, summary, {current, cpage})` in `layout.js`
+    renders `<a><span class="conversation-title">title</span><span
+    class="visually-hidden">, </span><time class="conversation-date">`.
+    The `accepted` reply carries `sidebarItem` (html) for a new
+    conversation, inserted by `app.js`. The date of an item is not updated
+    live when an answer arrives (next page load).
+  - Checked in the browser pane: headings "1. Votre message, 27/11/2026
+    17:12" (the pane sends plain `fr`), user Markdown with line break, copy
+    by a real click (a script-triggered click is refused by the clipboard),
+    stats list, sidebar date, stop restoring a multi-line text.
+  - Relative dates (user request): `formatDate(ctx, iso)` uses `ctx.now`
+    (tests) or the current time, server time zone: `date.today` /
+    `date.yesterday` / `date.weekday` (2 to 6 calendar days back), full
+    date otherwise (7 days back, older, future). Lower case texts (after a
+    comma in headings); the sidebar capitalises them with
+    `.conversation-date::first-letter`. A page left open across midnight
+    keeps its texts until reloaded. Note: titles keep the raw Markdown of
+    the first message (e.g. `**test**`); could be stripped later.
+  - Suggested-reply buttons agreed with the user: added to step 14.
 
 ---
 
@@ -607,24 +702,24 @@ the page catches up after reconnection; then **one** real request to
 `openrouter/free` succeeds.
 
 ### Step 9 — Message display and Markdown
-- [ ] Each message: H2 "Your message" / "Assistant" + date (`<time>`).
-- [ ] `server/markdown.js`: heading shift (+2, capped at H6), `html: false`,
+- [x] Each message: H2 "Your message" / "Assistant" + date (`<time>`).
+- [x] `server/markdown.js`: heading shift (+2, capped at H6), `html: false`,
       `linkify: true`, external links with `rel="noopener noreferrer"`.
-- [ ] Below each assistant message: model actually used, system prompt
+- [x] Below each assistant message: model actually used, system prompt
       name, tokens in / out / cached / reasoning, cost (available values only).
-- [ ] Reasoning text, if returned and `showReasoning` is true, in a
+- [x] Reasoning text, if returned and `showReasoning` is true, in a
       collapsed `<details>` before the answer.
-- [ ] Display grouping of consecutive same-role messages (prepared for tools).
+- [x] Display grouping of consecutive same-role messages (prepared for tools).
 
 **Done when**: unit tests for heading shift and HTML escaping pass; stats
 and reasoning display correctly with the mock and survive a page reload.
 
 ### Step 10 — Pagination
-- [ ] Shared component: `<nav aria-label="…">` with first / previous / next /
+- [x] Shared component: `<nav aria-label="…">` with first / previous / next /
       last links + "Page X of Y"; hidden when only one page; links to the
       current page rendered as plain text.
-- [ ] Messages: 20 per page (configurable), opens on the last page.
-- [ ] Conversations: 25 per page (configurable), sorted by `updatedAt` descending.
+- [x] Messages: 20 per page (configurable), opens on the last page.
+- [x] Conversations: 25 per page (configurable), sorted by `updatedAt` descending.
 
 **Done when**: unit tests for page computation pass; with small page sizes
 in `config.json`, both paginations work and hide when unnecessary.
@@ -670,9 +765,20 @@ upstream (checked in the mock's log) and persist per conversation.
 - [ ] Create / edit / delete (name + content), stored in `system-prompts.json`.
 - [ ] Snapshot in the conversation; "modified" notice + "apply new version"
       button; choosing another prompt applies from the next turn.
+- [ ] Suggested-reply buttons (user request, after step 10): in assistant
+      messages only, a fenced block ```` ```buttons ```` with one button per
+      line; `Label | message to send` when the sent text differs (the sent
+      text is then part of the button's accessible name, so a label never
+      hides what is sent). Rendered server-side (markdown-it fence rule) as
+      a labelled group "Suggested replies" of `<button>`s; a click sends the
+      message like the send button (same busy/waiting rules). Without JS,
+      or in user messages, it stays a plain code block. Ship an example
+      system prompt explaining the syntax to the model.
 
 **Done when**: CRUD works by keyboard; editing a prompt shows the notice in
-conversations using it, and applying it updates the snapshot.
+conversations using it, and applying it updates the snapshot; with the mock
+(a `#buttons` keyword) and the example system prompt, buttons render as a
+labelled group and a click sends the expected text.
 
 ### Step 15 — Totals and context
 - [ ] Conversation totals: tokens in / out / cached / reasoning, total cost,

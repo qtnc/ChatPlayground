@@ -83,7 +83,26 @@ decisions here, propose a commit).
 - Minimal CSS is required (sighted users too).
 - Model and system prompt choice in native modal `<dialog>` elements.
 - Markdown rendered server-side, raw HTML disabled, headings shifted +2
-  (`#` → H3), capped at H6.
+  (`#` → H3), capped at H6. Links open in the same tab (no `target`),
+  with `rel="noopener noreferrer"`. User messages are Markdown too, with
+  single line breaks kept (`breaks: true`).
+- Message display (user feedback after step 10): H2 = "N. role, date"
+  (N = message number, 1-based; unique headings in the headings list),
+  reasoning `<details>`, content, then `<details>` "Details of message N"
+  holding a Copy button (copies the Markdown source, `data-source`), the
+  model / system prompt lines and a 3-item list: tokens, cost, duration.
+  Dates/numbers use the browser's regional variant of the UI language
+  (`formatLocale`: fr + fr-CH → 27.11.2026 16:58). Recent dates are
+  relative, computed server-side (server time zone, no live refresh):
+  "today 17:43", "yesterday 19:11", weekday name for 2–6 days back (a
+  weekday never means today), full date beyond. The conversation list
+  shows the last message date in each link. All message rendering goes
+  through `renderMessageAt()` with `displayOptions(config)`.
+- Pagination: shared `renderPagination()` (nothing for one page; links to
+  the current page shown as plain text). Messages: nav above and below
+  (`?page=N`). Conversation list: `?cpage=N`, kept in sidebar links; nested
+  nav at the end of the sidebar. Message page count changes are pushed by
+  re-fetching the server-rendered nav (`pagination` ws request).
 - Assistant messages stored as returned (`choices[0].message`) and re-sent
   unchanged; our metadata (date, usage, cost, model…) is stripped upstream.
 - Error messages are displayed, never stored.

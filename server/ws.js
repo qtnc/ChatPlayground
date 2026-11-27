@@ -14,7 +14,8 @@
 //                               does not exist (the socket is then not
 //                               subscribed to anything)
 //   send {conversationId|null,  accepted {conversationId, created, url, title,
-//         text}                           documentTitle, index, messageCount,
+//         text}                           documentTitle, sidebarItem (html,
+//                                         when created), index, messageCount,
 //                                         html (user message)}
 //                               the socket is subscribed to the conversation;
 //                               other subscribers get the same data pushed as
@@ -23,6 +24,10 @@
 //   stop {conversationId}       stopping {stopped: boolean}
 //   messages {conversationId,   messages {messageCount, items: [{index, role,
 //             from}]                      html}} (catching up)
+//   pagination {conversationId, pagination {pageCount, top, bottom}: message
+//     page, cpage}                pagination markup of that page (top/bottom
+//                                 of the messages, "" for a single page),
+//                                 when the number of pages changed
 //
 // Pushed to every subscriber of a conversation (see chat.js):
 //   userMessage {conversationId, index, messageCount, html}
@@ -36,9 +41,10 @@
 import { WebSocketServer } from 'ws';
 import { paginate } from './pagination.js';
 import { createChat, ChatError } from './chat.js';
-import { renderMessage } from './views/messages.js';
-import { layoutTitle } from './views/layout.js';
-import { createI18n, parseCookies, detectLocale, LANG_COOKIE } from './i18n.js';
+import { renderMessageAt, displayOptions } from './views/messages.js';
+import { layoutTitle, sidebarItem } from './views/layout.js';
+import { messagePagination } from './views/pages.js';
+import { createI18n, parseCookies, detectLocale, detectFormatLocale, LANG_COOKIE } from './i18n.js';
 
 export const WS_PATH = '/ws';
 const HEARTBEAT_MS = 30_000;
@@ -62,6 +68,7 @@ function send(socket, message) {
  */
 export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, chat: givenChat = null, i18n = createI18n() } = {}) {
   const wss = new WebSocketServer({ server: httpServer, path: WS_PATH, maxPayload: MAX_PAYLOAD_BYTES });
+  const display = displayOptions(config);
   // ws re-emits the HTTP server's errors (e.g. EADDRINUSE); they are reported
   // by the HTTP server's own listener in index.js.
   wss.on('error', () => {});
@@ -167,17 +174,18 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
       }
       const { conversation, created, index } = result;
       subscribe(socket, conversation.id);
-      const userMessage = conversation.messages[index];
       const messageCount = conversation.messages.length;
       send(socket, {
         type: 'accepted', id: msg.id, conversationId: conversation.id, created,
         url: `/c/${conversation.id}`, title: conversation.title,
         documentTitle: layoutTitle(socket.ctx, conversation.title),
-        index, messageCount, html: String(renderMessage(socket.ctx, userMessage, index)),
+        // New conversation: its item for the sidebar list (first list page).
+        sidebarItem: created ? String(sidebarItem(socket.ctx, conversation, { current: true })) : null,
+        index, messageCount, html: String(renderMessageAt(socket.ctx, conversation.messages, index, display)),
       });
       publish(conversation.id, (ctx) => ({
         type: 'userMessage', conversationId: conversation.id, index, messageCount,
-        html: String(renderMessage(ctx, userMessage, index)),
+        html: String(renderMessageAt(ctx, conversation.messages, index, display)),
       }), socket);
     },
 
@@ -204,9 +212,25 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
       send(socket, {
         type: 'messages', id: msg.id, messageCount: result.messageCount,
         items: result.messages.map(({ index, message }) => ({
-          index, role: message.role, html: String(renderMessage(socket.ctx, message, index)),
+          index, role: message.role, html: String(renderMessageAt(socket.ctx, result.all, index, display)),
         })),
       });
+    },
+
+    pagination: async (socket, msg) => {
+      if (typeof msg.conversationId !== 'string') {
+        send(socket, { type: 'fail', id: msg.id, error: 'invalid_request' });
+        return;
+      }
+      const conversation = await storage.getConversation(msg.conversationId);
+      if (!conversation) {
+        send(socket, { type: 'fail', id: msg.id, error: 'not_found' });
+        return;
+      }
+      const p = paginate(conversation.messages.length, msg.page, display.perPage, 'last');
+      const cpage = Number.isInteger(msg.cpage) && msg.cpage > 1 ? msg.cpage : 1;
+      const render = (position) => String(messagePagination(socket.ctx, p, { conversationId: conversation.id, cpage, position }));
+      send(socket, { type: 'pagination', id: msg.id, pageCount: p.pageCount, top: render('top'), bottom: render('bottom') });
     },
   };
 
@@ -217,7 +241,11 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
       cookie: parseCookies(req.headers.cookie)[LANG_COOKIE],
       acceptLanguage: req.headers['accept-language'],
     });
-    socket.ctx = { locale, t: (key, params) => i18n.t(locale, key, params) };
+    socket.ctx = {
+      locale,
+      formatLocale: detectFormatLocale(locale, req.headers['accept-language']),
+      t: (key, params) => i18n.t(locale, key, params),
+    };
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; });
     socket.on('close', () => unsubscribe(socket));

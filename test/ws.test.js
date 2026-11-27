@@ -142,3 +142,19 @@ test('subscriptions: several tabs, switching, closing', async () => {
   assert.equal(wsApi.publish(conv.id, { type: 'test' }), 0);
   await b.close();
 });
+
+test('pagination request returns the markup of a message page', async () => {
+  const c = await client();
+  const reply = await c.request('pagination', { conversationId: conv.id, page: 2, cpage: 3 });
+  assert.equal(reply.type, 'pagination');
+  assert.equal(reply.pageCount, 3);
+  assert.match(reply.top, /<nav class="pagination message-pagination" aria-label="Message pages, top">/);
+  assert.match(reply.bottom, /aria-label="Message pages, bottom"/);
+  assert.match(reply.top, /Page 2 of 3/);
+  assert.ok(reply.top.includes(`<a href="/c/${conv.id}?page=3&amp;cpage=3">Next page</a>`));
+  const single = await c.request('pagination', { conversationId: other.id, page: 1 });
+  assert.deepEqual([single.pageCount, single.top, single.bottom], [1, '', '']);
+  assert.equal((await c.request('pagination', { conversationId: randomUUID() })).error, 'not_found');
+  assert.equal((await c.request('pagination', {})).error, 'invalid_request');
+  await c.close();
+});

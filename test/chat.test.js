@@ -117,14 +117,15 @@ test('first message creates the conversation, answer is stored and pushed', asyn
   assert.equal(accepted.title, 'Bonjour <b>tout</b> le…');
   assert.equal(accepted.documentTitle, 'Bonjour <b>tout</b> le… – ChatPlayground');
   assert.equal(accepted.index, 0);
-  assert.match(accepted.html, /<h2 id="message-0-heading" tabindex="-1">Your message<\/h2>/);
+  assert.match(accepted.html, /<h2 id="message-0-heading" tabindex="-1">1\. Your message, today \d\d:\d\d [AP]M<\/h2>/);
+  assert.ok(accepted.sidebarItem.startsWith(`<li><a href="/c/${accepted.conversationId}" aria-current="page"><span class="conversation-title">Bonjour &lt;b&gt;tout&lt;/b&gt; le…</span>`));
   assert.match(accepted.html, /Bonjour &lt;b&gt;tout&lt;\/b&gt; le monde/);
 
   const answer = await c.next('answer');
   assert.equal(answer.conversationId, accepted.conversationId);
   assert.equal(answer.index, 1);
   assert.equal(answer.messageCount, 2);
-  assert.match(answer.html, /<h2 id="message-1-heading" tabindex="-1">Assistant<\/h2>/);
+  assert.match(answer.html, /<h2 id="message-1-heading" tabindex="-1">2\. Assistant, /);
   assert.equal(lastMockBody().session_id, accepted.conversationId, 'conversation id used as session id');
 
   const stored = await storage.getConversation(accepted.conversationId);
@@ -148,9 +149,9 @@ test('first message creates the conversation, answer is stored and pushed', asyn
 test('fragments are rendered in the language of each socket', async () => {
   const fr = await client('fr');
   const accepted = await fr.request('send', { conversationId: null, text: 'Salut' });
-  assert.match(accepted.html, />Votre message</);
+  assert.match(accepted.html, />1\. Votre message, aujourd&#39;hui \d\d:\d\d</);
   assert.match(accepted.documentTitle, /^Salut – ChatPlayground$/);
-  assert.match((await fr.next('answer')).html, />Assistant</);
+  assert.match((await fr.next('answer')).html, />2\. Assistant, /);
   await fr.close();
 });
 
