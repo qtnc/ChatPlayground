@@ -5,8 +5,9 @@ import { parseArgs } from 'node:util';
 import { loadConfig, ConfigError } from './config.js';
 import { createApp } from './app.js';
 import { setupWebSocket } from './ws.js';
+import { createStorage } from './storage/index.js';
 
-function main() {
+async function main() {
   // --config <file> selects another configuration file (e.g. config.mock.json).
   const { values: args } = parseArgs({ options: { config: { type: 'string' } } });
   let config;
@@ -20,7 +21,17 @@ function main() {
     throw err;
   }
 
-  const server = http.createServer(createApp({ config }));
+  const storage = createStorage(config);
+  try {
+    await storage.init();
+  } catch (err) {
+    console.error(`Cannot initialise storage in ${config.dataDir}: ${err.message}`);
+    process.exit(1);
+  }
+  const count = (await storage.listConversations({ page: 1, perPage: 1 })).total;
+  console.log(`Data directory: ${config.dataDir} (${count} conversation${count === 1 ? '' : 's'})`);
+
+  const server = http.createServer(createApp({ config, storage }));
   setupWebSocket(server);
 
   server.on('error', (err) => {
@@ -37,4 +48,4 @@ function main() {
   });
 }
 
-main();
+await main();

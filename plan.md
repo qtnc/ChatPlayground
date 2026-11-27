@@ -34,10 +34,11 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 4 — Storage layer.**
-- Steps 1–3 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 5 — LLM client and jobs.**
+- Steps 1–4 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
-  HTML template helpers, tests (25 passing).
+  HTML template helpers, JSON file storage, pagination helper,
+  tests (35 passing).
 
 ## Progress log
 
@@ -107,6 +108,31 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     `server/views/layout.js` (minimal layout, completed in step 6).
   - Test `all locales have exactly the same keys as English` guards
     translations: every new string must be added to both files.
+- 2026-11-27 — Step 4 done.
+  - `server/storage/index.js` documents the interface and exports
+    `createStorage(config)`, `StorageError`, `isValidId`;
+    `server/storage/json-files.js` implements it (all methods async).
+  - Conversation ids must be UUIDs (`isValidId`), which also prevents path
+    traversal. `saveConversation` checks `title` (string) and `messages`
+    (array) only; the caller sets `updatedAt` (date of the last message).
+    `listConversations({page, perPage})` returns the `paginate()` result
+    plus `items` (summaries `{id, title, createdAt, updatedAt}`), newest first.
+  - Writes: temp file + rename (retried on Windows EPERM/EBUSY/EACCES),
+    serialised per file; system prompt read-modify-write also serialised.
+    Files pretty-printed (2 spaces) for readability.
+  - System prompts `{id, name, content, createdAt, updatedAt}`, sorted by
+    name (case-insensitive); `updatedAt` is what step 14 compares with
+    the conversation snapshot.
+  - Also implemented now: `getModelsCache()/saveModelsCache(data)` for step 12.
+  - `server/pagination.js`: `paginate(total, requestedPage, perPage,
+    defaultPage = 'first'|'last')` → `{page, pageCount, perPage, total,
+    start, end}`; invalid page → default, out of range → clamped. Reuse
+    it in step 10.
+  - `server/index.js` initialises storage before listening (startup log
+    shows data dir and conversation count); `createApp({config, storage})`.
+  - Found literal BOM characters where `﻿` escapes were written (in
+    4 files); fixed, and added `test/sources.test.js`, which fails on
+    invisible special characters in sources.
 
 ---
 
@@ -331,10 +357,10 @@ English otherwise; the menu switches language and the choice persists;
 unit tests for detection and interpolation pass.
 
 ### Step 4 — Storage layer
-- [ ] Storage interface + flat JSON implementation (atomic write: temp file + rename).
-- [ ] In-memory index of conversations (id, title, updatedAt), rebuilt from
+- [x] Storage interface + flat JSON implementation (atomic write: temp file + rename).
+- [x] In-memory index of conversations (id, title, updatedAt), rebuilt from
       files at startup, for sorted/paginated listing.
-- [ ] System prompts and last-used settings storage.
+- [x] System prompts and last-used settings storage (plus models cache).
 
 **Done when**: unit tests cover create/read/update/delete, sorted pagination
 and index rebuild after restart.

@@ -123,7 +123,7 @@ export function loadConfig({ rootDir = ROOT_DIR, configPath } = {}) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(text.replace(/^﻿/, ''));
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch (err) {
     throw new ConfigError(`Invalid JSON in ${file}: ${err.message}`);
   }

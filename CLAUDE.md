@@ -28,6 +28,9 @@ decisions here, propose a commit).
   shell may end up as literal characters (U+2028 breaks JS regexes) or
   lose a backslash. For special characters in source code use
   `String.fromCharCode()` constants, and check generated files.
+  `test/sources.test.js` fails if invisible special characters appear in sources.
+- Data access only through the storage interface (`server/storage/index.js`),
+  never by reading `data/` files directly from other modules.
 - HTML is produced only through the `html` tagged template
   (`server/views/html.js`), which escapes interpolations; use `raw()` only
   for markup that is already safe (e.g. rendered Markdown).

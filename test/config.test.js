@@ -27,7 +27,7 @@ test('loads config with defaults and keeps the key out of the config object', ()
 });
 
 test('accepts a UTF-8 BOM', () => {
-  const dir = tempProject('﻿{"apiKeyFile": "test.key"}');
+  const dir = tempProject('\uFEFF{"apiKeyFile": "test.key"}');
   assert.equal(loadConfig({ rootDir: dir }).config.port, 3000);
 });
 

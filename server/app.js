@@ -6,12 +6,12 @@ import { ROOT_DIR } from './config.js';
 import { createI18n } from './i18n.js';
 import { createRouter } from './routes.js';
 
-export function createApp({ config, i18n = createI18n() } = {}) {
+export function createApp({ config, storage, i18n = createI18n() } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.locals.config = config;
   app.use(express.static(path.join(ROOT_DIR, 'public')));
   app.use(i18n.middleware);
-  app.use(createRouter({ config, i18n }));
+  app.use(createRouter({ config, storage, i18n }));
   return app;
 }

@@ -18,7 +18,7 @@ export function loadLocales(dir = path.join(ROOT_DIR, 'locales')) {
   const locales = new Map();
   for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
     const code = path.basename(file, '.json');
-    const strings = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8').replace(/^﻿/, ''));
+    const strings = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8').replace(/^\uFEFF/, ''));
     locales.set(code, strings);
   }
   if (!locales.has(DEFAULT_LOCALE)) throw new Error(`Missing default locale file ${DEFAULT_LOCALE}.json in ${dir}`);
