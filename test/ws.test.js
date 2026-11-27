@@ -27,7 +27,8 @@ function conversation(messageCount) {
 
 before(async () => {
   const { storage } = await tempStorage();
-  conv = conversation(5);
+  conv = conversation(6); // ends with an assistant message (a trailing user
+  // message without a pending job would be repaired, see chat.js)
   other = conversation(0);
   await storage.saveConversation(conv);
   await storage.saveConversation(other);
@@ -93,7 +94,7 @@ test('ping and protocol errors', async () => {
 test('hello returns the conversation state', async () => {
   const c = await client();
   assert.deepEqual(await c.request('hello', { conversationId: conv.id }), {
-    type: 'state', id: 1, conversationId: conv.id, pending: false, startedAt: null, messageCount: 5, lastPage: 3,
+    type: 'state', id: 1, conversationId: conv.id, pending: false, startedAt: null, messageCount: 6, lastPage: 3,
   });
   assert.deepEqual(await c.request('hello', { conversationId: null }), {
     type: 'state', id: 2, conversationId: null, pending: false, startedAt: null, messageCount: 0, lastPage: 1,

@@ -7,13 +7,16 @@ import { createApp } from './app.js';
 import { setupWebSocket } from './ws.js';
 import { createStorage } from './storage/index.js';
 import { JobManager } from './jobs.js';
+import { createLlmClient } from './llm.js';
+import { createChat } from './chat.js';
 
 async function main() {
   // --config <file> selects another configuration file (e.g. config.mock.json).
   const { values: args } = parseArgs({ options: { config: { type: 'string' } } });
   let config;
+  let getApiKey;
   try {
-    ({ config } = loadConfig({ configPath: args.config }));
+    ({ config, getApiKey } = loadConfig({ configPath: args.config }));
   } catch (err) {
     if (err instanceof ConfigError) {
       console.error(`Configuration error: ${err.message}`);
@@ -32,10 +35,29 @@ async function main() {
   const count = (await storage.listConversations({ page: 1, perPage: 1 })).total;
   console.log(`Data directory: ${config.dataDir} (${count} conversation${count === 1 ? '' : 's'})`);
 
-  const server = http.createServer(createApp({ config, storage }));
-  // In-flight upstream requests, independent of sockets (used from step 8).
+  // In-flight upstream requests, independent of sockets.
   const jobs = new JobManager();
-  setupWebSocket(server, { config, storage, jobs });
+  const llm = createLlmClient({ config, getApiKey });
+  // The chat is shared by the HTTP routes and the WebSocket layer; its
+  // notifications go to the sockets subscribed to a conversation.
+  let ws = null;
+  const chat = createChat({ config, storage, jobs, llm, notify: (...args) => ws?.publish(...args) });
+  const server = http.createServer(createApp({ config, storage, jobs, chat }));
+  ws = setupWebSocket(server, { config, storage, jobs, chat });
+
+  // Clean shutdown: pending requests are stopped so their unanswered user
+  // messages are removed, as with the stop button.
+  let shuttingDown = false;
+  async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received, stopping…`);
+    await chat.shutdown();
+    ws.close();
+    server.close();
+    process.exit(0);
+  }
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, () => shutdown(signal));
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

@@ -1,0 +1,243 @@
+// Chat logic: storing the user message, running the upstream request as a
+// job, storing the answer, or removing the user message on stop/error.
+// Independent of sockets: results are pushed through notify(), which sends a
+// message (built per socket, for its language) to every socket subscribed to
+// the conversation.
+
+import { randomUUID } from 'node:crypto';
+import { renderMessage, renderError } from './views/messages.js';
+import { LlmError } from './llm.js';
+
+export const MAX_MESSAGE_LENGTH = 200_000;
+
+export class ChatError extends Error {
+  /** code: invalid_request | not_found | busy | too_long */
+  constructor(code, message = code) {
+    super(message);
+    this.name = 'ChatError';
+    this.code = code;
+  }
+}
+
+/** Title from the first words of a message. */
+export function makeTitle(text, maxWords = 8, maxLength = 80) {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  let title = words.slice(0, maxWords).join(' ');
+  let truncated = words.length > maxWords;
+  if (title.length > maxLength) {
+    title = title.slice(0, maxLength).trimEnd();
+    truncated = true;
+  }
+  return truncated ? `${title}…` : title;
+}
+
+/**
+ * A conversation ending with a user message while no job is pending was
+ * interrupted by a server crash or a hard kill (a clean shutdown removes the
+ * message, like stop). Remove that message, as stop would have done.
+ * @returns {Promise<string|null>} text of the removed message, or null
+ */
+export async function repairInterrupted(storage, jobs, conversation) {
+  const last = conversation.messages.at(-1);
+  if (!last || last.role !== 'user' || jobs?.isPending(conversation.id) !== false) return null;
+  conversation.messages.pop();
+  conversation.updatedAt = conversation.messages.at(-1)?.date ?? conversation.createdAt;
+  await storage.saveConversation(conversation);
+  return typeof last.content === 'string' ? last.content : null;
+}
+
+export function defaultSettings(config) {
+  return { model: config.defaultModel, temperature: null, maxTokens: null, reasoningEffort: null };
+}
+
+/**
+ * @param {object} deps
+ * @param {object} deps.config
+ * @param {object} deps.storage
+ * @param {import('./jobs.js').JobManager} deps.jobs
+ * @param {{complete: Function}} deps.llm
+ * @param {(conversationId: string, build: (ctx) => object) => void} deps.notify
+ */
+export function createChat({ config, storage, jobs, llm, notify }) {
+  const locks = new Map(); // conversationId -> tail promise
+  const finishing = new Set(); // promises of jobs not fully handled yet
+
+  /** Run fn() after previous operations on the same conversation. */
+  function withLock(id, fn) {
+    const previous = locks.get(id) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const tail = run.catch(() => {});
+    locks.set(id, tail);
+    tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
+    return run;
+  }
+
+  /**
+   * Store a user message and start the upstream request.
+   * @param {object} params {conversationId: string|null, text}
+   * @returns {Promise<{conversation, created: boolean, index: number}>}
+   * @throws {ChatError}
+   */
+  async function send({ conversationId, text }) {
+    if (typeof text !== 'string' || !text.trim()) throw new ChatError('invalid_request', 'Empty message');
+    if (text.length > MAX_MESSAGE_LENGTH) throw new ChatError('too_long');
+    if (conversationId !== null && typeof conversationId !== 'string') throw new ChatError('invalid_request');
+
+    const created = conversationId === null;
+    const id = created ? randomUUID() : conversationId;
+    return withLock(id, async () => {
+      const now = new Date().toISOString();
+      let conversation;
+      if (created) {
+        const last = await storage.getLastSettings();
+        conversation = {
+          id,
+          title: makeTitle(text, config.titleWords),
+          createdAt: now,
+          updatedAt: now,
+          settings: { ...defaultSettings(config), ...(last ?? {}) },
+          systemPrompt: null,
+          messages: [],
+        };
+        if (!conversation.settings.model) conversation.settings.model = config.defaultModel;
+      } else {
+        conversation = await storage.getConversation(id);
+        if (!conversation) throw new ChatError('not_found');
+        if (jobs.isPending(id)) throw new ChatError('busy');
+      }
+
+      const userMessage = { role: 'user', content: text, date: now };
+      conversation.messages.push(userMessage);
+      conversation.updatedAt = now;
+      await storage.saveConversation(conversation);
+      const index = conversation.messages.length - 1;
+
+      const request = {
+        model: conversation.settings.model,
+        messages: conversation.messages,
+        systemPrompt: conversation.systemPrompt?.content ?? null,
+        settings: conversation.settings,
+        sessionId: conversation.id,
+      };
+      const systemPromptName = conversation.systemPrompt?.name ?? null;
+      const done = jobs.start(id, (signal) => llm.complete(request, signal))
+        .then((end) => withLock(id, () => finish(id, { index, userMessage, systemPromptName }, end)))
+        .catch((err) => console.error(`Chat: cannot finish request of ${id}:`, err));
+      finishing.add(done);
+      done.finally(() => finishing.delete(done));
+
+      return { conversation, created, index };
+    });
+  }
+
+  /** Remove the unanswered user message (stop/error). Returns true if removed. */
+  async function removeUserMessage(conversation, index, userMessage) {
+    const m = conversation.messages[index];
+    if (!m || m.role !== 'user' || m.date !== userMessage.date || index !== conversation.messages.length - 1) return false;
+    conversation.messages.splice(index, 1);
+    conversation.updatedAt = conversation.messages.at(-1)?.date ?? conversation.createdAt;
+    await storage.saveConversation(conversation);
+    return true;
+  }
+
+  async function finish(id, { index, userMessage, systemPromptName }, end) {
+    const conversation = await storage.getConversation(id);
+    if (!conversation) return; // deleted meanwhile
+    const text = userMessage.content;
+
+    if (end.status === 'done') {
+      const r = end.result;
+      const answer = {
+        role: 'assistant',
+        date: new Date().toISOString(),
+        raw: r.message,
+        model: r.model,
+        provider: r.provider,
+        systemPromptName,
+        usage: r.usage,
+        cost: r.cost,
+        finishReason: r.finishReason,
+        durationMs: r.durationMs,
+      };
+      conversation.messages.push(answer);
+      conversation.updatedAt = answer.date;
+      try {
+        await storage.saveConversation(conversation);
+      } catch (err) {
+        console.error(`Chat: cannot store the answer of ${id}:`, err);
+        notify(id, (ctx) => ({
+          type: 'error', conversationId: id, removedIndex: null, text: null,
+          html: String(renderError(ctx, { kind: 'internal', message: err.message })),
+        }));
+        return;
+      }
+      const answerIndex = conversation.messages.length - 1;
+      notify(id, (ctx) => ({
+        type: 'answer', conversationId: id, index: answerIndex,
+        messageCount: conversation.messages.length,
+        html: String(renderMessage(ctx, answer, answerIndex)),
+      }));
+      return;
+    }
+
+    const removed = await removeUserMessage(conversation, index, userMessage);
+    const removedIndex = removed ? index : null;
+    if (end.status === 'stopped') {
+      notify(id, () => ({ type: 'stopped', conversationId: id, removedIndex, text, messageCount: conversation.messages.length }));
+      return;
+    }
+    const error = end.error instanceof LlmError
+      ? end.error.toJSON()
+      : { kind: 'internal', message: end.error?.message ?? String(end.error) };
+    if (!(end.error instanceof LlmError)) console.error(`Chat: request of ${id} failed:`, end.error);
+    notify(id, (ctx) => ({
+      type: 'error', conversationId: id, removedIndex, text, messageCount: conversation.messages.length,
+      html: String(renderError(ctx, error)),
+    }));
+  }
+
+  /**
+   * Load a conversation for display (page or hello), first repairing an
+   * interrupted request (see repairInterrupted). Runs under the conversation
+   * lock so it never sees a message stored by send() before its job starts.
+   * @returns {Promise<{conversation, removedText: string|null}|null>}
+   */
+  function loadForDisplay(id) {
+    return withLock(id, async () => {
+      const conversation = await storage.getConversation(id);
+      if (!conversation) return null;
+      const removedText = await repairInterrupted(storage, jobs, conversation);
+      return { conversation, removedText };
+    });
+  }
+
+  /** Abort the pending request of a conversation. */
+  function stop(conversationId) {
+    return jobs.stop(conversationId);
+  }
+
+  /**
+   * Messages from index `from` (catching up after a reconnection).
+   * @returns {Promise<{messageCount, messages: Array<{index, message}>}>}
+   */
+  async function messagesFrom(conversationId, from) {
+    const conversation = await storage.getConversation(conversationId);
+    if (!conversation) throw new ChatError('not_found');
+    const start = Number.isInteger(from) && from >= 0 ? from : 0;
+    return {
+      messageCount: conversation.messages.length,
+      messages: conversation.messages.slice(start).map((message, i) => ({ index: start + i, message })),
+    };
+  }
+
+  /** Stop every job and wait until stop handling (message removal) is done. */
+  async function shutdown(timeoutMs = 3000) {
+    jobs.stopAll();
+    await Promise.race([
+      Promise.allSettled([...finishing]),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs).unref()),
+    ]);
+  }
+
+  return { send, stop, messagesFrom, loadForDisplay, shutdown };
+}

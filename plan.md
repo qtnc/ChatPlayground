@@ -34,13 +34,15 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 8 — Sending and receiving messages.**
-- Steps 1–7 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 9 — Message display and Markdown.**
+- Steps 1–8 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
   WebSocket client with reconnection, subscriptions + hello/state,
-  tests (53 passing). `llm` and `jobs` are not wired into
+  sending / answer / stop / errors / catch-up, tests (61 passing).
+  Messages are still displayed as plain text (Markdown in step 9) and the
+  pagination links are missing (step 10). `llm` and `jobs` are not wired into
   `server/index.js` yet (done in steps 7–8).
 
 ## Progress log
@@ -239,6 +241,74 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
   - Checked in the browser pane: server stopped → "Connexion perdue…"
     announced once despite retries; server restarted → reconnected,
     "Connexion rétablie", `state` with `reconnected: true`.
+- 2026-11-27 — Step 8 done. Real quota used: 1 chat request (answered by
+  `nvidia/nemotron-3-ultra-550b-a55b:free` via provider Nvidia, 3.3 s,
+  cost 0, 171 reasoning tokens; stored `raw` has `reasoning` and
+  `reasoning_details`).
+  - `server/chat.js`: `createChat({config, storage, jobs, llm, notify})`
+    → `{send, stop, messagesFrom, loadForDisplay, shutdown}`. One chat
+    instance is created in `index.js` and shared by the routes and
+    `ws.js` (`notify` = `ws.publish`, which accepts `(ctx) => message`
+    so fragments are rendered in each socket's language; the socket locale
+    is detected from the upgrade request like pages). Operations on one
+    conversation are serialised by a per-conversation lock.
+  - send: new conversation = UUID, title `makeTitle(text, titleWords)`
+    (max 80 chars, "…" when cut), settings = defaults + last settings
+    (step 13 saves them), `systemPrompt: null` (step 14). User message
+    stored, then job started; answer stored as `{role, date, raw, model,
+    provider, systemPromptName, usage, cost, finishReason, durationMs}`.
+    Stop/error: the user message is removed only if it is still the last
+    one; `updatedAt` goes back to the previous message date. A new
+    conversation whose first request fails stays (empty, with its title).
+  - Interrupted requests (server killed during a request): a conversation
+    ending with a user message while no job is pending is repaired on
+    display (`loadForDisplay`, used by the page route and `hello`): the
+    message is removed and, on a page load, its text is put back in the
+    textarea. Clean shutdown (SIGINT/SIGTERM/SIGBREAK) stops all jobs first
+    (`chat.shutdown()`), which removes the messages like stop.
+  - WebSocket protocol extended (documented at the top of `ws.js`):
+    `send` → `accepted`, `stop` → `stopping`, `messages {from}` →
+    `messages`; pushes `userMessage` (other tabs), `answer`, `stopped`,
+    `error`. Text limit 200 000 chars (`too_long`).
+  - `server/views/messages.js`: `renderMessage(ctx, message, index)`
+    (`<div class="message message-user|assistant" id="message-N"
+    data-index>`, H2 `#message-N-heading` `tabindex="-1"`, content in
+    `.message-text`, plain text with `white-space: pre-wrap` for now),
+    `renderError(ctx, error)` (H2 "Error", localised summary by kind,
+    provider message, `<details>` with the technical details),
+    `pageOfIndex`, `messageText`.
+  - Page: `#messages` carries `data-page / data-page-count / data-per-page /
+    data-message-count`; the route shows `?page=N` (default: last page;
+    links come in step 10). `#waiting-notice`, `#new-messages-notice`,
+    send/stop buttons rendered in the waiting state when a job is pending;
+    textarea described by a help text "Ctrl+Enter sends the message".
+    `focusOnAnswer` reaches `app.js` through
+    `<script type="application/json" id="client-config">` (layout option
+    `clientConfig`).
+  - `public/app.js` `setupChat()`: Ctrl+Enter / send button; waiting
+    state moves focus send ↔ stop only if it was on the button being
+    hidden; a message not on the displayed page shows a link "New messages
+    on page N" instead (also the focus target for the answer); errors are
+    appended and removed at the next send; restored text never overwrites a
+    draft. First message: `history.replaceState`, H1, `document.title`,
+    sidebar item added with `aria-current`, language form return URL.
+    Catch-up on `state`: more messages → `messages` request and insert;
+    fewer → remove them and restore the text; was waiting and now idle with
+    no answer → "The request was interrupted". `announce()` joins texts
+    announced within the 100 ms before the region is written.
+  - Tests: `test/chat.test.js` (end to end with the mock: first message,
+    language of fragments, re-sent raw assistant message, stop with two
+    tabs, waiting page, busy, errors 429/500/timeout, invalid sends,
+    catch-up request, shutdown, crash repair).
+  - Checked in the browser pane with the mock: send (focus send → stop →
+    answer heading), Ctrl+Enter keeps focus in the textarea, stop (text
+    restored, focus back on send), #error429 block, navigation away and
+    back during #slow (waiting state, answer arrives and is focused),
+    server killed during #slow (after restart: "Connection restored. The
+    request was interrupted…", text restored). Not checked by hand: catch-up
+    of an answer that arrived during a pure network loss (covered by the
+    `messages` test only). `.claude/launch.json` gained a `mock` config
+    (`--slow 8000`).
 
 ---
 
@@ -308,6 +378,7 @@ server/
   ws.js               WebSocket protocol handlers, subscriptions per conversation
   llm.js              Chat Completions client (fetch, abort, usage/cost extraction)
   jobs.js             in-flight requests per conversation (independent of sockets)
+  chat.js             send / answer / stop / error logic, shared by routes and ws
   models.js           /models fetch, raw JSON cache, periodic refresh, normalisation
   markdown.js         markdown-it instance with heading shift
   storage/
@@ -507,26 +578,26 @@ automatically with both announcements; two tabs on the same conversation are
 both subscribed.
 
 ### Step 8 — Sending and receiving messages
-- [ ] Textarea with label + send button; Ctrl+Enter sends.
-- [ ] While waiting: send button hidden, stop button shown; if focus was on
+- [x] Textarea with label + send button; Ctrl+Enter sends.
+- [x] While waiting: send button hidden, stop button shown; if focus was on
       the send button it moves to the stop button (and back afterwards);
       live region: "Message sent, waiting for the answer…".
-- [ ] Page rendered in waiting state when a job is pending (navigation
+- [x] Page rendered in waiting state when a job is pending (navigation
       during a request).
-- [ ] First message: UUID created, URL updated with `history.replaceState`
+- [x] First message: UUID created, URL updated with `history.replaceState`
       to `/c/<id>`, title set from the first words of the message.
-- [ ] On answer: fragment appended, live region "Answer received", then
+- [x] On answer: fragment appended, live region "Answer received", then
       focus according to `focusOnAnswer`:
   - `always`: focus the answer's H2 (`tabindex="-1"`);
   - `auto`: same, unless focus is in the prompt textarea or inside an open dialog;
   - `never`: focus untouched.
-- [ ] If the answer does not fit on the displayed page, show a link to the
+- [x] If the answer does not fit on the displayed page, show a link to the
       new last page instead of appending.
-- [ ] Stop: aborts the upstream request, removes the stored user message and
+- [x] Stop: aborts the upstream request, removes the stored user message and
       puts its text back into the textarea; live region "Request stopped".
-- [ ] Error: displayed as a non-stored message block (H2 "Error" + details);
+- [x] Error: displayed as a non-stored message block (H2 "Error" + details);
       the user message is removed and its text restored, as for stop.
-- [ ] Assistant message re-sent as-is on later turns.
+- [x] Assistant message re-sent as-is on later turns.
 
 **Done when** (with the mock): send, answer, stop, errors (429/500/timeout)
 behave as described; navigating to another conversation during a `#slow`

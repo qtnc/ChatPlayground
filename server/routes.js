@@ -4,9 +4,11 @@ import express from 'express';
 import { layout, sidebar, conversationTitle } from './views/layout.js';
 import { conversationBody, notFoundBody, errorBody } from './views/pages.js';
 import { LANG_COOKIE } from './i18n.js';
+import { paginate } from './pagination.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
+const DEFAULT_MESSAGES_PER_PAGE = 20;
 
 /** Only allow local redirect targets ("/path", not "//host" or "http://…"). */
 export function safeReturnUrl(value) {
@@ -14,9 +16,11 @@ export function safeReturnUrl(value) {
   return value;
 }
 
-export function createRouter({ config = {}, storage, i18n }) {
+export function createRouter({ config = {}, storage, jobs = null, chat = null, i18n }) {
   const router = express.Router();
   const perPage = config.conversationsPerPage ?? DEFAULT_CONVERSATIONS_PER_PAGE;
+  const messagesPerPage = config.messagesPerPage ?? DEFAULT_MESSAGES_PER_PAGE;
+  const clientConfig = { focusOnAnswer: config.focusOnAnswer ?? 'auto' };
 
   async function sidebarFor(req, currentId) {
     const { items } = await storage.listConversations({ page: 1, perPage });
@@ -24,7 +28,7 @@ export function createRouter({ config = {}, storage, i18n }) {
   }
 
   function send(req, res, status, options) {
-    res.status(status).type('html').send(String(layout(req, { ...options, i18n })));
+    res.status(status).type('html').send(String(layout(req, { clientConfig, ...options, i18n })));
   }
 
   async function sendNotFound(req, res, kind) {
@@ -36,16 +40,30 @@ export function createRouter({ config = {}, storage, i18n }) {
   router.get('/', async (req, res) => {
     const title = req.t('conversation.new');
     send(req, res, 200, {
-      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, null), hasPrompt: true, conversationId: null,
+      title, body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage) }), sidebar: await sidebarFor(req, null), hasPrompt: true, conversationId: null,
     });
   });
 
   router.get('/c/:id', async (req, res) => {
-    const conversation = await storage.getConversation(req.params.id);
+    // With chat: an interrupted request is repaired first and its text put
+    // back into the prompt.
+    const loaded = chat
+      ? await chat.loadForDisplay(req.params.id)
+      : { conversation: await storage.getConversation(req.params.id), removedText: null };
+    const conversation = loaded?.conversation;
     if (!conversation) return sendNotFound(req, res, 'conversation');
     const title = conversationTitle(req, conversation);
+    // Opens on the last page; ?page=N shows another one.
+    const pagination = paginate(conversation.messages.length, req.query.page, messagesPerPage, 'last');
+    const body = conversationBody(req, {
+      title,
+      messages: conversation.messages.slice(pagination.start, pagination.end),
+      pagination,
+      pending: jobs?.isPending(conversation.id) ?? false,
+      promptText: loaded.removedText ?? '',
+    });
     send(req, res, 200, {
-      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, conversation.id), hasPrompt: true, conversationId: conversation.id,
+      title, body, sidebar: await sidebarFor(req, conversation.id), hasPrompt: true, conversationId: conversation.id,
     });
   });
 

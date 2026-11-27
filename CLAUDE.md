@@ -115,6 +115,11 @@ decisions here, propose a commit).
   `hello`); server pushes go through `publish(conversationId, msg)` to all
   subscribed tabs. Client code uses `ChatPlayground.connection`
   (`request`/`on`), never a raw WebSocket.
+- Chat logic lives in `server/chat.js` (one instance shared by routes and
+  ws); a trailing user message with no pending job means an interrupted
+  request and is removed on display (text put back in the textarea).
+- Message fragments are rendered per socket language (`publish` with a
+  `(ctx) => message` function).
 - Configuration: `config.json` (git-ignored) copied from `config.example.json`;
   every new option must be added to `DEFAULTS` in `server/config.js`, to
   its validation, and to `config.example.json`.

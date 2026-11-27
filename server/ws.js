@@ -13,11 +13,32 @@
 //                               fail {error: not_found} if the conversation
 //                               does not exist (the socket is then not
 //                               subscribed to anything)
+//   send {conversationId|null,  accepted {conversationId, created, url, title,
+//         text}                           documentTitle, index, messageCount,
+//                                         html (user message)}
+//                               the socket is subscribed to the conversation;
+//                               other subscribers get the same data pushed as
+//                               userMessage. fail: not_found | busy | too_long
+//                               | invalid_request
+//   stop {conversationId}       stopping {stopped: boolean}
+//   messages {conversationId,   messages {messageCount, items: [{index, role,
+//             from}]                      html}} (catching up)
+//
+// Pushed to every subscriber of a conversation (see chat.js):
+//   userMessage {conversationId, index, messageCount, html}
+//   answer  {conversationId, index, messageCount, html}
+//   stopped {conversationId, removedIndex, text, messageCount}
+//   error   {conversationId, removedIndex, text, messageCount, html}
+//
 // Errors: fail {error: invalid_json | unknown_type | invalid_request |
 //               internal_error}
 
 import { WebSocketServer } from 'ws';
 import { paginate } from './pagination.js';
+import { createChat, ChatError } from './chat.js';
+import { renderMessage } from './views/messages.js';
+import { layoutTitle } from './views/layout.js';
+import { createI18n, parseCookies, detectLocale, LANG_COOKIE } from './i18n.js';
 
 export const WS_PATH = '/ws';
 const HEARTBEAT_MS = 30_000;
@@ -33,9 +54,13 @@ function send(socket, message) {
  * @param {object} deps.config
  * @param {object} deps.storage storage interface
  * @param {import('./jobs.js').JobManager} deps.jobs
- * @returns {{wss, publish(conversationId, message): number, subscriberCount(conversationId): number, close()}}
+ * @param {{complete: Function}} [deps.llm] LLM client (needed for send)
+ * @param {object} [deps.chat] chat instance (created here if absent; index.js
+ *   creates it first because the HTTP routes use it too)
+ * @param {object} [deps.i18n]
+ * @returns {{wss, chat, publish(conversationId, message): number, subscriberCount(conversationId): number, close()}}
  */
-export function setupWebSocket(httpServer, { config = {}, storage, jobs } = {}) {
+export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, chat: givenChat = null, i18n = createI18n() } = {}) {
   const wss = new WebSocketServer({ server: httpServer, path: WS_PATH, maxPayload: MAX_PAYLOAD_BYTES });
   // ws re-emits the HTTP server's errors (e.g. EADDRINUSE); they are reported
   // by the HTTP server's own listener in index.js.
@@ -62,12 +87,33 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs } = {}) 
     subscriptions.get(conversationId).add(socket);
   }
 
-  /** Send a message to every socket subscribed to a conversation. */
-  function publish(conversationId, message) {
+  /**
+   * Send a message to every socket subscribed to a conversation.
+   * `message` may be a function (ctx) => message, called per socket with
+   * its language context, for messages containing rendered HTML.
+   * @param {object} [except] socket that must not receive it
+   */
+  function publish(conversationId, message, except = null) {
     const set = subscriptions.get(conversationId);
     if (!set) return 0;
-    for (const socket of set) send(socket, message);
-    return set.size;
+    let count = 0;
+    for (const socket of set) {
+      if (socket === except) continue;
+      send(socket, typeof message === 'function' ? message(socket.ctx) : message);
+      count++;
+    }
+    return count;
+  }
+
+  const chat = givenChat ?? createChat({ config, storage, jobs, llm, notify: publish });
+  const perPage = config.messagesPerPage ?? 20;
+
+  function chatFail(socket, msg, err) {
+    if (err instanceof ChatError) {
+      send(socket, { type: 'fail', id: msg.id, error: err.code });
+      return;
+    }
+    throw err;
   }
 
   function subscriberCount(conversationId) {
@@ -79,15 +125,16 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs } = {}) 
     if (!conversationId) {
       return { conversationId: null, pending: false, startedAt: null, messageCount: 0, lastPage: 1 };
     }
-    const conversation = await storage.getConversation(conversationId);
-    if (!conversation) return null;
+    const loaded = await chat.loadForDisplay(conversationId);
+    if (!loaded) return null;
+    const { conversation } = loaded;
     const messageCount = conversation.messages.length;
     return {
       conversationId,
       pending: jobs?.isPending(conversationId) ?? false,
       startedAt: jobs?.startedAt(conversationId) ?? null,
       messageCount,
-      lastPage: paginate(messageCount, undefined, config.messagesPerPage ?? 20, 'last').pageCount,
+      lastPage: paginate(messageCount, undefined, perPage, 'last').pageCount,
     };
   }
 
@@ -109,10 +156,68 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs } = {}) 
       subscribe(socket, conversationId);
       send(socket, { type: 'state', id: msg.id, ...state });
     },
+
+    send: async (socket, msg) => {
+      let result;
+      try {
+        result = await chat.send({ conversationId: msg.conversationId ?? null, text: msg.text });
+      } catch (err) {
+        chatFail(socket, msg, err);
+        return;
+      }
+      const { conversation, created, index } = result;
+      subscribe(socket, conversation.id);
+      const userMessage = conversation.messages[index];
+      const messageCount = conversation.messages.length;
+      send(socket, {
+        type: 'accepted', id: msg.id, conversationId: conversation.id, created,
+        url: `/c/${conversation.id}`, title: conversation.title,
+        documentTitle: layoutTitle(socket.ctx, conversation.title),
+        index, messageCount, html: String(renderMessage(socket.ctx, userMessage, index)),
+      });
+      publish(conversation.id, (ctx) => ({
+        type: 'userMessage', conversationId: conversation.id, index, messageCount,
+        html: String(renderMessage(ctx, userMessage, index)),
+      }), socket);
+    },
+
+    stop: (socket, msg) => {
+      if (typeof msg.conversationId !== 'string') {
+        send(socket, { type: 'fail', id: msg.id, error: 'invalid_request' });
+        return;
+      }
+      send(socket, { type: 'stopping', id: msg.id, stopped: chat.stop(msg.conversationId) });
+    },
+
+    messages: async (socket, msg) => {
+      if (typeof msg.conversationId !== 'string') {
+        send(socket, { type: 'fail', id: msg.id, error: 'invalid_request' });
+        return;
+      }
+      let result;
+      try {
+        result = await chat.messagesFrom(msg.conversationId, msg.from);
+      } catch (err) {
+        chatFail(socket, msg, err);
+        return;
+      }
+      send(socket, {
+        type: 'messages', id: msg.id, messageCount: result.messageCount,
+        items: result.messages.map(({ index, message }) => ({
+          index, role: message.role, html: String(renderMessage(socket.ctx, message, index)),
+        })),
+      });
+    },
   };
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, req) => {
     socket.conversationId = null;
+    // Language of the page that opened the socket (same rules as pages).
+    const locale = detectLocale(i18n.supported, {
+      cookie: parseCookies(req.headers.cookie)[LANG_COOKIE],
+      acceptLanguage: req.headers['accept-language'],
+    });
+    socket.ctx = { locale, t: (key, params) => i18n.t(locale, key, params) };
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; });
     socket.on('close', () => unsubscribe(socket));
@@ -160,5 +265,5 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs } = {}) 
     wss.close();
   }
 
-  return { wss, publish, subscriberCount, close };
+  return { wss, chat, publish, subscriberCount, close };
 }

@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "start:mock"],
       "port": 3000
+    },
+    {
+      "name": "mock",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "mock", "--", "--slow", "8000"],
+      "port": 3001
     }
   ]
 }

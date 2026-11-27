@@ -13,8 +13,17 @@
   } catch {
     strings = {};
   }
-  function t(key) {
-    return strings[key] ?? key;
+  function t(key, params) {
+    const str = strings[key] ?? key;
+    if (!params) return str;
+    return str.replace(/\{(\w+)\}/g, (m, name) => (name in params ? String(params[name]) : m));
+  }
+
+  let clientConfig = {};
+  try {
+    clientConfig = JSON.parse(document.getElementById('client-config')?.textContent || '{}');
+  } catch {
+    clientConfig = {};
   }
 
   // ---- Live region: short status announcements only, never message content.
@@ -23,11 +32,18 @@
   let announceTimer = null;
 
   /** Announce a short text. Clearing first lets the same text be announced twice. */
+  let queuedText = null; // announcement not yet written into the region
   function announce(text) {
     if (!liveStatus) return;
+    // Two announcements before the first was written ("Connection restored",
+    // then "Answer received") are joined so the first one is not lost.
+    queuedText = queuedText ? `${queuedText} ${text}` : text;
     clearTimeout(announceTimer);
     liveStatus.textContent = '';
-    announceTimer = setTimeout(() => { liveStatus.textContent = text; }, 100);
+    announceTimer = setTimeout(() => {
+      liveStatus.textContent = queuedText;
+      queuedText = null;
+    }, 100);
   }
 
   // ---- Collapsible sidebar (state remembered per browser).
@@ -65,17 +81,6 @@
       const expanded = toggle.getAttribute('aria-expanded') !== 'true';
       apply(expanded);
       saveSidebarState(expanded);
-    });
-  }
-
-  // ---- Prompt form (sending is implemented in step 8).
-
-  function setupPromptForm() {
-    const form = document.getElementById('prompt-form');
-    if (!form) return;
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      announce(t('notImplemented'));
     });
   }
 
@@ -262,11 +267,273 @@
     });
 
     connect();
-    return { request, on, isOpen };
+    /** Conversation sent in hello (changes when the first message creates it). */
+    function setConversationId(id) {
+      conversationId = id;
+    }
+
+    return { request, on, isOpen, setConversationId };
+  }
+
+  // ---- Chat: sending, waiting state, answers, stop, errors, catching up.
+  //
+  // The page shows one page of messages (#messages, data-page / data-per-page
+  // / data-message-count). A new message is appended only if it belongs to
+  // the displayed page; otherwise a link to its page is shown.
+
+  function setupChat(connection, main) {
+    const form = document.getElementById('prompt-form');
+    const prompt = document.getElementById('prompt');
+    const sendButton = document.getElementById('send-button');
+    const stopButton = document.getElementById('stop-button');
+    const messagesEl = document.getElementById('messages');
+    const waitingNotice = document.getElementById('waiting-notice');
+    const newNotice = document.getElementById('new-messages-notice');
+    const heading = document.getElementById('conversation-title');
+    if (!form || !prompt || !sendButton || !stopButton || !messagesEl) return;
+
+    let conversationId = main.getAttribute('data-conversation-id') || null;
+    let waiting = !stopButton.hidden;
+    let sending = false;
+    let messageCount = Number(messagesEl.dataset.messageCount) || 0;
+    const page = Number(messagesEl.dataset.page) || 1;
+    const perPage = Number(messagesEl.dataset.perPage) || 20;
+    const pageOf = (index) => Math.floor(index / perPage) + 1;
+
+    /** Waiting state: stop button instead of send button; focus follows. */
+    function setWaiting(on) {
+      if (on === waiting) return;
+      waiting = on;
+      const from = on ? sendButton : stopButton;
+      const to = on ? stopButton : sendButton;
+      const hadFocus = document.activeElement === from;
+      to.hidden = false; // show the new button before hiding the focused one
+      if (hadFocus) to.focus();
+      from.hidden = true;
+      if (waitingNotice) waitingNotice.hidden = !on;
+    }
+
+    function showNewMessagesNotice(targetPage) {
+      if (!newNotice || !conversationId) return null;
+      const link = document.createElement('a');
+      link.href = `/c/${conversationId}?page=${targetPage}`;
+      link.textContent = t('newMessagesOnPage', { page: targetPage });
+      newNotice.replaceChildren(link);
+      newNotice.hidden = false;
+      return link;
+    }
+
+    /**
+     * Append a rendered message if it belongs to the displayed page.
+     * @returns {HTMLElement|null} element to focus: the message heading, or
+     *   the link to the page holding it
+     */
+    function insertMessage(index, htmlText) {
+      if (pageOf(index) !== page) return showNewMessagesNotice(pageOf(index));
+      let el = document.getElementById(`message-${index}`);
+      if (!el) {
+        messagesEl.insertAdjacentHTML('beforeend', htmlText);
+        el = document.getElementById(`message-${index}`);
+      }
+      return el ? el.querySelector('h2') : null;
+    }
+
+    /** Remove a displayed message; returns its text (user messages are plain text). */
+    function removeMessage(index) {
+      const el = document.getElementById(`message-${index}`);
+      if (!el) return null;
+      const text = el.querySelector('.message-text')?.textContent ?? null;
+      el.remove();
+      return text;
+    }
+
+    function removeErrors() {
+      for (const el of messagesEl.querySelectorAll('.message-error')) el.remove();
+    }
+
+    /** Put the text of an unanswered message back, without erasing a draft. */
+    function restoreText(text) {
+      if (typeof text === 'string' && !prompt.value.trim()) prompt.value = text;
+    }
+
+    /** Focus the answer according to the server option focusOnAnswer. */
+    function focusAnswer(target) {
+      const mode = clientConfig.focusOnAnswer ?? 'auto';
+      if (!target || mode === 'never') return;
+      if (mode === 'auto') {
+        const active = document.activeElement;
+        if (active === prompt || active?.closest('dialog[open]')) return;
+      }
+      target.focus();
+    }
+
+    /** The first message created the conversation: update URL, title, sidebar. */
+    function adoptConversation(reply) {
+      conversationId = reply.conversationId;
+      main.setAttribute('data-conversation-id', conversationId);
+      connection.setConversationId(conversationId);
+      history.replaceState(null, '', reply.url);
+      if (heading) heading.textContent = reply.title;
+      document.title = reply.documentTitle;
+      const returnInput = document.querySelector('.language-form input[name="return"]');
+      if (returnInput) returnInput.value = reply.url;
+
+      const sidebar = document.getElementById('sidebar');
+      if (!sidebar) return;
+      for (const current of sidebar.querySelectorAll('[aria-current="page"]')) current.removeAttribute('aria-current');
+      let list = sidebar.querySelector('.conversation-list');
+      if (!list) {
+        sidebar.querySelector('#sidebar-empty')?.remove();
+        list = document.createElement('ul');
+        list.className = 'conversation-list';
+        sidebar.append(list);
+      }
+      const item = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = reply.url;
+      link.textContent = reply.title;
+      link.setAttribute('aria-current', 'page');
+      item.append(link);
+      list.prepend(item);
+    }
+
+    async function submit() {
+      if (sending || waiting) {
+        announce(t('busy'));
+        return;
+      }
+      const text = prompt.value;
+      if (!text.trim()) {
+        announce(t('emptyMessage'));
+        return;
+      }
+      if (!connection.isOpen()) {
+        announce(t('notConnected'));
+        return;
+      }
+      sending = true;
+      removeErrors();
+      setWaiting(true);
+      try {
+        const reply = await connection.request('send', { conversationId, text });
+        if (prompt.value === text) prompt.value = '';
+        if (reply.created) adoptConversation(reply);
+        messageCount = Math.max(messageCount, reply.messageCount);
+        insertMessage(reply.index, reply.html);
+        announce(t('messageSent'));
+      } catch (err) {
+        setWaiting(false);
+        const key = { busy: 'busy', too_long: 'tooLong', not_found: 'conversationNotFound', disconnected: 'notConnected' }[err.code] ?? 'sendFailed';
+        announce(t(key));
+      } finally {
+        sending = false;
+      }
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submit();
+    });
+    prompt.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        submit();
+      }
+    });
+    stopButton.addEventListener('click', async () => {
+      if (!conversationId) return;
+      try {
+        await connection.request('stop', { conversationId });
+      } catch {
+        announce(t('notConnected'));
+      }
+    });
+
+    const mine = (msg) => msg.conversationId === conversationId;
+
+    // Message sent from another tab on the same conversation.
+    connection.on('userMessage', (msg) => {
+      if (!mine(msg)) return;
+      messageCount = Math.max(messageCount, msg.messageCount);
+      removeErrors();
+      insertMessage(msg.index, msg.html);
+      setWaiting(true);
+    });
+
+    connection.on('answer', (msg) => {
+      if (!mine(msg)) return;
+      messageCount = Math.max(messageCount, msg.messageCount);
+      setWaiting(false);
+      const target = insertMessage(msg.index, msg.html);
+      announce(t('answerReceived'));
+      focusAnswer(target);
+    });
+
+    connection.on('stopped', (msg) => {
+      if (!mine(msg)) return;
+      if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
+      messageCount = msg.messageCount;
+      setWaiting(false);
+      restoreText(msg.text);
+      announce(t('requestStopped'));
+    });
+
+    connection.on('error', (msg) => {
+      if (!mine(msg)) return;
+      if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
+      if (typeof msg.messageCount === 'number') messageCount = msg.messageCount;
+      setWaiting(false);
+      restoreText(msg.text);
+      removeErrors();
+      messagesEl.insertAdjacentHTML('beforeend', msg.html);
+      announce(t('requestFailed'));
+      focusAnswer(messagesEl.querySelector('.message-error:last-child h2'));
+    });
+
+    // After each (re)connection: catch up with what happened meanwhile.
+    connection.on('state', async (state) => {
+      if (state.conversationId !== conversationId) return;
+      const wasWaiting = waiting;
+      let target = null;
+      let answered = false;
+      if (state.messageCount > messageCount) {
+        try {
+          const reply = await connection.request('messages', { conversationId, from: messageCount });
+          for (const item of reply.items) {
+            const el = insertMessage(item.index, item.html);
+            if (item.role === 'assistant') {
+              answered = true;
+              target = el;
+            }
+          }
+          messageCount = reply.messageCount;
+        } catch {
+          return; // connection lost again: the next hello retries
+        }
+      } else if (state.messageCount < messageCount) {
+        // The request ended (stop or error) while we were disconnected.
+        let text = null;
+        for (let i = messageCount - 1; i >= state.messageCount; i--) text = removeMessage(i) ?? text;
+        messageCount = state.messageCount;
+        if (wasWaiting && !state.pending) restoreText(text);
+      }
+      setWaiting(state.pending);
+      if (wasWaiting && !state.pending) {
+        if (answered) {
+          announce(t('answerReceived'));
+          focusAnswer(target);
+        } else {
+          announce(t('requestInterrupted'));
+        }
+      }
+    });
+
+    connection.on('helloFailed', (event) => {
+      if (event.code === 'not_found') announce(t('conversationNotFound'));
+    });
   }
 
   setupSidebar();
-  setupPromptForm();
 
   // Chat pages carry data-conversation-id on <main> ("" = new conversation);
   // other pages (404…) have no WebSocket.
@@ -274,6 +541,7 @@
   let connection = null;
   if (main && main.hasAttribute('data-conversation-id')) {
     connection = createConnection(main.getAttribute('data-conversation-id') || null);
+    setupChat(connection, main);
   }
 
   window.ChatPlayground = { t, announce, connection };

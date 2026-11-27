@@ -15,6 +15,12 @@ export function languageForm(req, languages) {
 </form>`;
 }
 
+/** Document <title>: "title – app name" (just the app name if equal). */
+export function layoutTitle(ctx, title) {
+  const appName = ctx.t('app.name');
+  return title === appName ? appName : ctx.t('page.title', { title, app: appName });
+}
+
 /** Display title of a conversation summary or conversation. */
 export function conversationTitle(req, conversation) {
   const title = typeof conversation?.title === 'string' ? conversation.title.trim() : '';
@@ -34,7 +40,7 @@ export function sidebar(req, { conversations = [], currentId = null }) {
 <h2 id="sidebar-heading">${req.t('sidebar.heading')}</h2>
 <p><a href="/"${currentId === null ? html` aria-current="page"` : ''}>${req.t('sidebar.new')}</a></p>
 ${conversations.length === 0
-    ? html`<p>${req.t('sidebar.empty')}</p>`
+    ? html`<p id="sidebar-empty">${req.t('sidebar.empty')}</p>`
     : html`<ul class="conversation-list">
 ${conversations.map((c) => html`<li><a href="/c/${c.id}"${c.id === currentId ? html` aria-current="page"` : ''}>${conversationTitle(req, c)}</a></li>
 `)}</ul>`}
@@ -53,18 +59,20 @@ ${conversations.map((c) => html`<li><a href="/c/${c.id}"${c.id === currentId ? h
  * @param {string|null} [options.conversationId] conversation shown on a chat
  *   page (null = new conversation), sent by app.js in its WebSocket hello;
  *   undefined on other pages (no WebSocket)
+ * @param {object} [options.clientConfig] settings for app.js (JSON in the page)
  * @param {object} options.i18n i18n instance (languages, client strings)
  */
-export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, i18n }) {
+export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, i18n }) {
   const appName = req.t('app.name');
   return html`<!doctype html>
 <html lang="${req.locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title === appName ? appName : req.t('page.title', { title, app: appName })}</title>
+<title>${layoutTitle(req, title)}</title>
 <link rel="stylesheet" href="/styles.css">
 <script type="application/json" id="client-strings">${jsonForScript(i18n.clientStrings(req.locale))}</script>
+<script type="application/json" id="client-config">${jsonForScript(clientConfig)}</script>
 <script src="/app.js" defer></script>
 </head>
 <body>

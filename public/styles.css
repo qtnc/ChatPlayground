@@ -9,6 +9,7 @@
   --panel: #f3f3f3;
   --link: #0b57d0;
   --focus: #b3006b;
+  --error: #b00020;
   --button-bg: #0b57d0;
   --button-fg: #ffffff;
 }
@@ -22,6 +23,7 @@
     --panel: #1e1e1e;
     --link: #8ab4f8;
     --focus: #ff8ad0;
+    --error: #ff6b7f;
     --button-bg: #8ab4f8;
     --button-fg: #111111;
   }
@@ -107,6 +109,19 @@ main {
   max-width: 60rem;
 }
 main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
+
+.message {
+  margin: 1rem 0;
+  padding: 0.25rem 0.75rem 0.5rem;
+  border-left: 4px solid var(--border);
+}
+.message h2 { font-size: 1.1rem; margin: 0.25rem 0; }
+.message-user { border-left-color: var(--link); }
+.message-error { border-left-color: var(--error); }
+.message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.error-details { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
+.notice { font-weight: bold; }
+.help { margin: 0; color: var(--muted); font-size: 0.9rem; }
 
 .prompt-form { display: grid; gap: 0.4rem; margin-top: 1.5rem; }
 .prompt-form label { font-weight: bold; }
