@@ -4,6 +4,7 @@ import { parseAcceptLanguage, detectLocale, parseCookies, loadLocales, createI18
 import { createApp } from '../server/app.js';
 import { safeReturnUrl } from '../server/routes.js';
 import { html, raw, jsonForScript } from '../server/views/html.js';
+import { tempStorage } from './helpers.js';
 
 test('parseAcceptLanguage orders by q and keeps order on ties', () => {
   assert.deepEqual(parseAcceptLanguage('fr-CH, fr;q=0.9, en;q=0.8, *;q=0.5'), ['fr-ch', 'fr', 'en', '*']);
@@ -76,7 +77,8 @@ let server;
 let base;
 
 before(async () => {
-  server = createApp({ config: {} }).listen(0, '127.0.0.1');
+  const { storage } = await tempStorage();
+  server = createApp({ config: {}, storage }).listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -86,7 +88,7 @@ after(() => server.close());
 test('page language follows Accept-Language, then the cookie', async () => {
   const fr = await (await fetch(`${base}/`, { headers: { 'Accept-Language': 'fr-CH,fr;q=0.9' } })).text();
   assert.match(fr, /<html lang="fr">/);
-  assert.match(fr, /Le serveur fonctionne/);
+  assert.ok(fr.includes('<h1 id="conversation-title">Nouvelle conversation</h1>'));
   assert.match(fr, /<option value="fr" lang="fr" selected>Français<\/option>/);
   assert.match(fr, /"connectionLost":"Connexion perdue/);
 

@@ -104,6 +104,13 @@ decisions here, propose a commit).
 - Server binds to 127.0.0.1 by default; no authentication for now.
 - README + LICENSE planned (last step).
 - `apiKeyFile` set to `""` or `null` means no key (no Authorization header), e.g. for the mock stub.
+- Page structure: skip link, `<header>` (app name + sidebar toggle),
+  `<nav>` sidebar (H2 "Conversations"), `<main>` (H1 = conversation
+  title, live region `#live-status` at its end), `<footer>` (language
+  menu). `<title>` = "title – ChatPlayground". Sidebar collapse state in
+  localStorage; without stored choice, collapsed on narrow screens.
+- Client code: `window.ChatPlayground.announce(text)` is the only way to
+  use the live region.
 - Configuration: `config.json` (git-ignored) copied from `config.example.json`;
   every new option must be added to `DEFAULTS` in `server/config.js`, to
   its validation, and to `config.example.json`.

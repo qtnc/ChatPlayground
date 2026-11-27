@@ -1,11 +1,12 @@
 // HTTP routes (pages and form endpoints).
 
 import express from 'express';
-import { html } from './views/html.js';
-import { layout } from './views/layout.js';
+import { layout, sidebar, conversationTitle } from './views/layout.js';
+import { conversationBody, notFoundBody, errorBody } from './views/pages.js';
 import { LANG_COOKIE } from './i18n.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
+const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
 
 /** Only allow local redirect targets ("/path", not "//host" or "http://…"). */
 export function safeReturnUrl(value) {
@@ -13,13 +14,39 @@ export function safeReturnUrl(value) {
   return value;
 }
 
-export function createRouter({ i18n }) {
+export function createRouter({ config = {}, storage, i18n }) {
   const router = express.Router();
+  const perPage = config.conversationsPerPage ?? DEFAULT_CONVERSATIONS_PER_PAGE;
 
-  router.get('/', (req, res) => {
-    const body = html`<h1>${req.t('app.name')}</h1>
-<p>${req.t('placeholder.text')}</p>`;
-    res.type('html').send(String(layout(req, { title: req.t('app.name'), body, i18n })));
+  async function sidebarFor(req, currentId) {
+    const { items } = await storage.listConversations({ page: 1, perPage });
+    return sidebar(req, { conversations: items, currentId });
+  }
+
+  function send(req, res, status, options) {
+    res.status(status).type('html').send(String(layout(req, { ...options, i18n })));
+  }
+
+  async function sendNotFound(req, res, kind) {
+    const title = req.t(kind === 'conversation' ? 'notFound.conversationTitle' : 'notFound.title');
+    const text = req.t(kind === 'conversation' ? 'notFound.conversationText' : 'notFound.text');
+    send(req, res, 404, { title, body: notFoundBody(req, { title, text }), sidebar: await sidebarFor(req, undefined) });
+  }
+
+  router.get('/', async (req, res) => {
+    const title = req.t('conversation.new');
+    send(req, res, 200, {
+      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, null), hasPrompt: true,
+    });
+  });
+
+  router.get('/c/:id', async (req, res) => {
+    const conversation = await storage.getConversation(req.params.id);
+    if (!conversation) return sendNotFound(req, res, 'conversation');
+    const title = conversationTitle(req, conversation);
+    send(req, res, 200, {
+      title, body: conversationBody(req, { title }), sidebar: await sidebarFor(req, conversation.id), hasPrompt: true,
+    });
   });
 
   router.post('/lang', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
@@ -28,6 +55,16 @@ export function createRouter({ i18n }) {
       res.cookie(LANG_COOKIE, lang, { maxAge: ONE_YEAR_SECONDS * 1000, sameSite: 'lax', httpOnly: true, path: '/' });
     }
     res.redirect(303, safeReturnUrl(req.body?.return));
+  });
+
+  router.use((req, res) => sendNotFound(req, res, 'page'));
+
+  // Express error handler (4 arguments). Details are logged, never shown.
+  // eslint-disable-next-line no-unused-vars
+  router.use((err, req, res, next) => {
+    console.error(`Error on ${req.method} ${req.originalUrl}:`, err);
+    if (res.headersSent) return res.end();
+    send(req, res, 500, { title: req.t('error.title'), body: errorBody(req) });
   });
 
   return router;

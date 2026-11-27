@@ -1,4 +1,5 @@
-// Page layout. Minimal for now; landmarks, sidebar and live region come in step 6.
+// Page layout: skip link, banner (app name + sidebar toggle), conversation
+// sidebar (<nav>), <main>, footer (language menu). Every page goes through it.
 
 import { html, jsonForScript } from './html.js';
 
@@ -14,29 +15,71 @@ export function languageForm(req, languages) {
 </form>`;
 }
 
+/** Display title of a conversation summary or conversation. */
+export function conversationTitle(req, conversation) {
+  const title = typeof conversation?.title === 'string' ? conversation.title.trim() : '';
+  return title || req.t('conversation.untitled');
+}
+
+/**
+ * Sidebar content. The full list management (dates, options, pagination)
+ * comes in steps 10-11; for now: "New conversation" + first page of links.
+ * @param {object} req
+ * @param {object} options
+ * @param {Array} options.conversations summaries {id, title, updatedAt}
+ * @param {string|null} options.currentId id of the conversation shown in main
+ */
+export function sidebar(req, { conversations = [], currentId = null }) {
+  return html`<nav id="sidebar" class="sidebar" aria-labelledby="sidebar-heading">
+<h2 id="sidebar-heading">${req.t('sidebar.heading')}</h2>
+<p><a href="/"${currentId === null ? html` aria-current="page"` : ''}>${req.t('sidebar.new')}</a></p>
+${conversations.length === 0
+    ? html`<p>${req.t('sidebar.empty')}</p>`
+    : html`<ul class="conversation-list">
+${conversations.map((c) => html`<li><a href="/c/${c.id}"${c.id === currentId ? html` aria-current="page"` : ''}>${conversationTitle(req, c)}</a></li>
+`)}</ul>`}
+</nav>`;
+}
+
 /**
  * @param {object} req express request (with req.locale, req.t)
  * @param {object} options
- * @param {string} options.title document title
- * @param {*} options.body main content (SafeHtml)
+ * @param {string} options.title page title (the H1 text); the document
+ *   <title> is "title - app name"
+ * @param {*} options.body content of <main> (SafeHtml), starting with the H1
+ * @param {*} options.sidebar sidebar markup (see sidebar()), or null
+ * @param {boolean} [options.hasPrompt] the page contains the prompt textarea
+ *   (#prompt): the skip link goes there, otherwise to <main>
  * @param {object} options.i18n i18n instance (languages, client strings)
  */
-export function layout(req, { title, body, i18n }) {
+export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, i18n }) {
+  const appName = req.t('app.name');
   return html`<!doctype html>
 <html lang="${req.locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
+<title>${title === appName ? appName : req.t('page.title', { title, app: appName })}</title>
+<link rel="stylesheet" href="/styles.css">
 <script type="application/json" id="client-strings">${jsonForScript(i18n.clientStrings(req.locale))}</script>
+<script src="/app.js" defer></script>
 </head>
 <body>
-<main>
+<a class="skip-link" href="${hasPrompt ? '#prompt' : '#main'}">${req.t(hasPrompt ? 'skip.toPrompt' : 'skip.toContent')}</a>
+<div class="page">
+<header class="banner">
+<a class="app-name" href="/">${appName}</a>
+${sidebarHtml ? html`<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>${req.t('sidebar.toggle')}</button>` : ''}
+</header>
+${sidebarHtml}
+<main id="main" tabindex="-1">
 ${body}
+<div id="live-status" class="live-status" role="status"></div>
 </main>
-<footer>
+<footer class="footer">
 ${languageForm(req, i18n.languages())}
 </footer>
+</div>
 </body>
 </html>
 `;

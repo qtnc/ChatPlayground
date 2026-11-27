@@ -34,11 +34,12 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 6 — Page layout.**
-- Steps 1–5 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 7 — WebSocket client and reconnection.**
+- Steps 1–6 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
-  job manager, tests (44 passing). `llm` and `jobs` are not wired into
+  job manager, page layout (landmarks, sidebar toggle, live region, CSS),
+  tests (49 passing). `llm` and `jobs` are not wired into
   `server/index.js` yet (done in steps 7–8).
 
 ## Progress log
@@ -164,6 +165,43 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     `end {conversationId, status: done|error|stopped, result?, error?}`.
     A job aborted by `stop()` always ends as `stopped`. Jobs are generic:
     storing/removing messages belongs to the chat logic of step 8.
+- 2026-11-27 — Step 6 done. No real request used.
+  - `server/views/layout.js`: `layout(req, {title, body, sidebar, hasPrompt,
+    i18n})`. DOM order: skip link, `<header>` (app name link + sidebar
+    toggle), `<nav id="sidebar" aria-labelledby>` with H2 "Conversations",
+    `<main id="main" tabindex="-1">` (H1 first, live region
+    `#live-status` `role="status"` last), `<footer>` with the language
+    menu (final place of the language menu). The nav H2 comes before the
+    main H1 in the DOM (visual order = DOM order); to re-check in step 16.
+    `<title>` = "title – ChatPlayground" (`page.title` key).
+    Skip link: `#prompt` when the page has the prompt, otherwise `#main`.
+  - `sidebar(req, {conversations, currentId})`: "New conversation" link +
+    first page of conversation links, `aria-current="page"` on the current
+    one. Steps 10–11 complete it (dates, options, pagination).
+    `conversationTitle()` gives "Untitled conversation" for empty titles.
+  - `server/views/pages.js`: `conversationBody` (H1
+    `#conversation-title`, empty `#messages`, `#prompt-form` with
+    labelled `#prompt` textarea and `#send-button`), `notFoundBody`,
+    `errorBody`. The prompt form markup was added now (skip link target);
+    `app.js` currently prevents submission and announces "not available
+    yet" (`client.notImplemented`, remove in step 8).
+  - Routes: `/`, `/c/:id` (404 page if unknown or invalid id), catch-all
+    404 page, error handler → 500 page (details only in the server log).
+  - `public/app.js` (plain script, `defer`, IIFE): `window.ChatPlayground
+    = {t, announce}`; `announce()` clears the region then sets the text
+    after 100 ms. Sidebar toggle rendered `hidden` and shown by JS (without
+    JS the sidebar is always visible); state in localStorage
+    `chatplayground.sidebarExpanded`; with no stored choice it starts
+    collapsed below 48em, expanded otherwise. Collapsing sets `hidden` on
+    the nav.
+  - `public/styles.css`: flex column on narrow screens, grid with left
+    sidebar from 48em; light/dark colours, visible focus, reduced motion.
+  - Tests: `test/pages.test.js` (landmarks, H1, titles en/fr, skip link,
+    escaping, 404s, static files); `test/helpers.js` (`tempStorage()`);
+    `createApp` now needs a storage (the i18n HTTP tests create one).
+  - Checked in the browser pane: keyboard toggle (focus stays on the
+    button, state saved), 404 page, 375 px width without horizontal
+    scroll, dark mode. `.claude/launch.json` added (`app-mock` config).
 
 ---
 
@@ -410,14 +448,14 @@ and index rebuild after restart.
 and HTTP errors; metadata is stripped from upstream messages.
 
 ### Step 6 — Page layout
-- [ ] Layout template: skip link to the prompt, `<nav>` sidebar, `<main>`
+- [x] Layout template: skip link to the prompt, `<nav>` sidebar, `<main>`
       with H1 = conversation title ("New conversation" initially),
       `<title>` = conversation title.
-- [ ] Routes: `/` (new conversation), `/c/<id>` (existing, 404 page if unknown).
-- [ ] Collapsible sidebar: toggle button with `aria-expanded` /
+- [x] Routes: `/` (new conversation), `/c/<id>` (existing, 404 page if unknown).
+- [x] Collapsible sidebar: toggle button with `aria-expanded` /
       `aria-controls`, state remembered (localStorage).
-- [ ] One polite live region (`role="status"`) for short announcements only.
-- [ ] Minimal CSS.
+- [x] One polite live region (`role="status"`) for short announcements only.
+- [x] Minimal CSS.
 
 **Done when**: pages render with correct landmarks, headings and titles in
 both languages; sidebar toggles by keyboard; layout usable at mobile width.
