@@ -34,8 +34,8 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 
 ## Current status
 
-- **Next: Step 19 (branch a conversation)**, then 20 (file
-  attachments). Step 18 (code blocks) done. Steps 18–20 added on
+- **Next: Step 20 (file attachments).** Steps 18 (code blocks) and 19
+  (branch a conversation) done. Steps 18–20 added on
   2026-11-28 at the user's request. Step 16 skipped.
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
@@ -749,6 +749,20 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   mock (user message with fenced + indented code; copied texts exact).
   Tests 138/138. Pitfall hit again: `\s` lost through a shell heredoc
   in `codeLanguage` (caught by the tests).
+- 2026-11-28 — Step 19 done: `chat.branch(id, index, titleOf)` (deep
+  copy of messages 0..index, settings, system prompt snapshot; new UUID;
+  updatedAt = now), route `POST /c/:id/branch` (field `index`; JSON
+  `{ok, url, title}` or 303 redirect; 400 bad index, 404 unknown
+  conversation). The form sits in "Details of message N" next to the
+  copy button (`.message-actions` is now a `<div>`, a form cannot sit in
+  a `<p>`); message rendering takes `conversationId` in its options
+  (all callers pass it). app.js posts with fetch, sets the flash "Branch
+  created: «title»" and goes to the branch; failure announced. Branching
+  from a user message: the existing repair puts its text back in the
+  textarea (a branch from message 1 is then empty). Branching a branch
+  gives "title (branch) (branch)": accepted, can be renamed. Note: the
+  `app-mock` launch configuration runs `start:mock` (no watch): restart
+  it after server changes. Tests 142/142; checked in the browser pane.
 
 ---
 
@@ -1234,23 +1248,23 @@ the code; tests pass.
 
 User request (2026-11-28): in the message options, create a branch /
 duplicate the conversation from a message.
-- [ ] In "Details of message N": a button "Create a branch from message
+- [x] In "Details of message N": a button "Create a branch from message
       N", in a small POST form (`POST /c/<id>/branch`, hidden `index`),
       so it works without JavaScript.
-- [ ] Server (`chat.js`): new conversation (new UUID, so a new session
+- [x] Server (`chat.js`): new conversation (new UUID, so a new session
       id) holding a deep copy of messages 1..N, the settings and the system
       prompt snapshot; title = original title + localised " (branch)"
       (user agreed; can be renamed); `createdAt`/`updatedAt` = now (top of
       the list). The original conversation is unchanged, even with a
       pending job (only stored messages are copied).
-- [ ] Redirect to the new conversation (last page). With JS, app.js sets
+- [x] Redirect to the new conversation (last page). With JS, app.js sets
       the sessionStorage flash "Branch created: «title»" before the form
       submits normally.
-- [ ] Branching from a **user** message: the copy ends with a user message
+- [x] Branching from a **user** message: the copy ends with a user message
       without answer, so the existing rule applies (removed on display, its
       text put back in the textarea): this is the way to "edit and resend".
       Document it in the README.
-- [ ] Invalid index / unknown conversation: 404 / 400 page. Tests
+- [x] Invalid index / unknown conversation: 404 / 400 page. Tests
       (chat.test.js, pages.test.js).
 
 **Done when**: branching at an assistant message and at a user message

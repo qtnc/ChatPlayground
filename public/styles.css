@@ -150,6 +150,8 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 .message-details { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
 .message-details summary { cursor: pointer; }
 .message-details p, .message-stats { margin: 0.25rem 0; }
+.message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0; }
+.branch-form { margin: 0; }
 .message-stats { padding-left: 1.25rem; }
 /* The copy button needs JavaScript: hidden (also from assistive
    technologies) until app.js marks the document with the "js" class. */

@@ -1331,8 +1331,32 @@
     });
   }
 
+  // ---- "Create a branch from message N" (message details). Without
+  // JavaScript the form posts and redirects; here it is posted with fetch so
+  // that the new conversation page announces the branch (flash), and a
+  // failure is announced without leaving the page.
+  function setupBranchForms() {
+    document.addEventListener('submit', async (event) => {
+      const form = event.target.closest?.('form.branch-form');
+      if (!form) return;
+      event.preventDefault();
+      const button = form.querySelector('button');
+      if (button?.getAttribute('aria-disabled') === 'true') return;
+      button?.setAttribute('aria-disabled', 'true');
+      try {
+        const data = await postJson(form.action, { index: form.elements.index.value });
+        setFlash(t('branchCreated', { title: data.title }));
+        window.location.href = data.url;
+      } catch {
+        button?.removeAttribute('aria-disabled');
+        announce(t('branchFailed'));
+      }
+    });
+  }
+
   setupSidebar();
   setupCopyButtons();
+  setupBranchForms();
 
   // Chat pages carry data-conversation-id on <main> ("" = new conversation);
   // other pages (404…) have no WebSocket.

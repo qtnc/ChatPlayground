@@ -234,3 +234,75 @@ test('deleting a conversation with a pending request stops it for good', async (
   assert.equal(jobs.isPending(conversation.id), false);
   assert.equal(await storage.getConversation(conversation.id), null, 'not recreated by the stopped job');
 });
+
+// ---- Step 19: branch a conversation.
+
+async function makeLongConversation(title) {
+  const date = '2026-11-27T10:00:00.000Z';
+  const conversation = {
+    id: randomUUID(), title, createdAt: date, updatedAt: date,
+    settings: { model: 'openrouter/free', temperature: 0.5, maxTokens: null, reasoningEffort: null },
+    systemPrompt: { id: 'p1', name: 'Prompt', content: 'Be brief.', updatedAt: date },
+    messages: [
+      { role: 'user', content: 'First question', date },
+      { role: 'assistant', date, raw: { role: 'assistant', content: 'First answer' }, model: 'm', cost: 0.1 },
+      { role: 'user', content: 'Second question', date },
+      { role: 'assistant', date, raw: { role: 'assistant', content: 'Second answer' } },
+    ],
+  };
+  await storage.saveConversation(conversation);
+  return conversation;
+}
+
+test('branch with JSON from an answer: copy of the first messages, original unchanged, listed first', async () => {
+  const c = await makeLongConversation('Tree');
+  const r = await request('POST', `/c/${c.id}/branch`, { body: { index: '1' }, json: true, lang: 'fr' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.title, 'Tree (branche)');
+  const id = r.data.url.slice('/c/'.length);
+  assert.notEqual(id, c.id);
+  const copy = await storage.getConversation(id);
+  assert.deepEqual(copy.messages, c.messages.slice(0, 2));
+  assert.deepEqual(copy.settings, c.settings);
+  assert.deepEqual(copy.systemPrompt, c.systemPrompt);
+  assert.ok(copy.updatedAt > c.updatedAt);
+  assert.deepEqual((await storage.getConversation(c.id)).messages, c.messages, 'original unchanged');
+  const list = await storage.listConversations({ page: 1, perPage: 25 });
+  assert.equal(list.items[0].id, id);
+  const page = await request('GET', r.data.url);
+  assert.match(page.body, new RegExp(`<form class="branch-form" method="post" action="/c/${id}/branch"><input type="hidden" name="index" value="1">`));
+  assert.doesNotMatch(page.body, /Second question/);
+});
+
+test('branch without JavaScript from a user message: redirect, the message goes back to the textarea', async () => {
+  const c = await makeLongConversation('Edit me');
+  const r = await request('POST', `/c/${c.id}/branch`, { body: { index: '2' } });
+  assert.equal(r.status, 303);
+  assert.match(r.location, /^\/c\/[0-9a-f-]{36}$/);
+  const page = await request('GET', r.location);
+  assert.match(page.body, /Second question<\/textarea>/);
+  assert.match(page.body, /<h1 id="conversation-title">Edit me \(branch\)<\/h1>/);
+  const copy = await storage.getConversation(r.location.slice('/c/'.length));
+  assert.equal(copy.messages.length, 2, 'unanswered user message removed on display');
+});
+
+test('branch errors', async () => {
+  const c = await makeLongConversation('Errors');
+  for (const index of ['4', '-1', 'x', '']) {
+    const r = await request('POST', `/c/${c.id}/branch`, { body: { index }, json: true });
+    assert.equal(r.status, 400, `index ${JSON.stringify(index)}`);
+  }
+  assert.equal((await request('POST', `/c/${randomUUID()}/branch`, { body: { index: '0' }, json: true })).status, 404);
+  assert.equal((await request('POST', '/c/not-an-id/branch', { body: { index: '0' } })).status, 404);
+  assert.equal((await request('POST', `/c/${c.id}/branch`, { body: { index: '9' } })).status, 404, 'page without JS');
+});
+
+test('branching a conversation with a pending request leaves the request running', async () => {
+  const { conversation } = await chat.send({ conversationId: null, text: 'Wait #slow' });
+  const r = await request('POST', `/c/${conversation.id}/branch`, { body: { index: '0' }, json: true });
+  assert.equal(r.status, 200);
+  assert.ok(jobs.isPending(conversation.id));
+  chat.stop(conversation.id);
+  for (let i = 0; i < 50 && jobs.isPending(conversation.id); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+});

@@ -24,6 +24,10 @@ everyone.
 - Messages rendered from Markdown (server side, raw HTML disabled), with
   the reasoning in a collapsed section, a copy button, and per-message
   details: model, system prompt, tokens, cost, duration.
+- Branches: "Create a branch from message N" (in the message details)
+  copies the conversation up to that message into a new one. Branching
+  from one of your own messages puts its text back in the prompt field
+  of the branch: the way to edit a message and resend it.
 - Code blocks show their language and a button copying the code.
 - Suggested replies: a ```` ```buttons ```` block in an answer becomes a
   group of buttons.

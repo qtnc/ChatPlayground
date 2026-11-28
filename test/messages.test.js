@@ -121,7 +121,10 @@ test('user message: numbered heading with date, Markdown with line breaks, detai
   assert.match(out, /<div class="message message-user" id="message-2" data-index="2" data-role="user" data-source="\*\*gras\*\* &lt;b&gt;x&lt;\/b&gt;\nligne 2">/);
   assert.match(out, /<h2 id="message-2-heading" tabindex="-1">3\. Votre message, \d\d\.\d\d\.2026 \d\d:\d\d<\/h2>/);
   assert.match(out, /<div class="message-content markdown"><p><strong>gras<\/strong> &lt;b&gt;x&lt;\/b&gt;<br>\nligne 2<\/p>/);
-  assert.match(out, /<details class="message-details">\s*<summary>Détails du message 3<\/summary>\s*<p class="message-actions"><button type="button" class="copy-button">Copier<\/button><\/p>\s*<\/details>/);
+  assert.match(out, /<details class="message-details">\s*<summary>Détails du message 3<\/summary>\s*<div class="message-actions"><button type="button" class="copy-button">Copier<\/button>\s*<\/div>\s*<\/details>/);
+  assert.doesNotMatch(out, /branch-form/, 'no conversation id: no branch form');
+  const withId = String(renderMessage(frCH, { role: 'user', content: 'x', date: '2026-11-27T10:05:00.000Z' }, 2, { conversationId: 'abc' }));
+  assert.match(withId, /<form class="branch-form" method="post" action="\/c\/abc\/branch"><input type="hidden" name="index" value="2"><button type="submit" class="branch-button">Créer une branche à partir du message 3<\/button><\/form>/);
   assert.doesNotMatch(out, /message-stats|message-info/);
 });
 

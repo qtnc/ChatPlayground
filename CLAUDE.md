@@ -204,6 +204,11 @@ accessibility checks". Run them only when the user asks.
   `system-prompts.json` does not exist yet.
 - Lines near the prompt (model, parameters, system prompt) sit in
   `#prompt-options`, outside `#prompt-form` (they may hold forms).
+- Branch: "Create a branch from message N" form in the message details
+  (`POST /c/<id>/branch`, works without JS; app.js posts it with fetch
+  and uses the flash). New conversation = copy of messages 1..N +
+  settings + system prompt snapshot, title "title (branch)", updatedAt =
+  now; the original is untouched (even with a pending request).
 - Code blocks (fenced or indented, in message content and reasoning): a
   header before the `<pre>` with a visible label "Code <lang>" (first
   word of the info string, "Code" without one) and a copy button (JS

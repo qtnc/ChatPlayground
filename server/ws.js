@@ -194,11 +194,11 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
         documentTitle: layoutTitle(socket.ctx, conversation.title),
         // New conversation: its item for the sidebar list (first list page).
         sidebarItem: created ? String(sidebarItem(socket.ctx, conversation, { current: true, returnUrl: `/c/${conversation.id}` })) : null,
-        index, messageCount, html: String(renderMessageAt(socket.ctx, conversation.messages, index, display)),
+        index, messageCount, html: String(renderMessageAt(socket.ctx, conversation.messages, index, { ...display, conversationId: conversation.id })),
       });
       publish(conversation.id, (ctx) => ({
         type: 'userMessage', conversationId: conversation.id, index, messageCount,
-        html: String(renderMessageAt(ctx, conversation.messages, index, display)),
+        html: String(renderMessageAt(ctx, conversation.messages, index, { ...display, conversationId: conversation.id })),
       }), socket);
     },
 
@@ -225,7 +225,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
       send(socket, {
         type: 'messages', id: msg.id, messageCount: result.messageCount,
         items: result.messages.map(({ index, message }) => ({
-          index, role: message.role, html: String(renderMessageAt(socket.ctx, result.all, index, display)),
+          index, role: message.role, html: String(renderMessageAt(socket.ctx, result.all, index, { ...display, conversationId: msg.conversationId })),
         })),
       });
     },

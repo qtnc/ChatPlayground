@@ -52,7 +52,7 @@ export function conversationBody(req, {
   return html`<h1 id="conversation-title">${title}</h1>
 <div id="pagination-top">${nav('top')}</div>
 <div id="messages" class="messages" data-page="${p.page}" data-page-count="${p.pageCount}" data-per-page="${p.perPage}" data-message-count="${p.total}">
-${renderMessages(req, messages, p.start, p.end, display)}</div>
+${renderMessages(req, messages, p.start, p.end, { ...display, conversationId })}</div>
 <div id="pagination-bottom">${nav('bottom')}</div>
 <p id="new-messages-notice" class="notice" hidden></p>
 <p id="waiting-notice" class="notice waiting-notice"${pending ? '' : html` hidden`}>${req.t('prompt.waiting')}</p>

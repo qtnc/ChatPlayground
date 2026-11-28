@@ -10,7 +10,7 @@
 //     <div class="message-content markdown"> (user messages: line breaks kept;
 //       assistant messages: ```buttons blocks become suggested replies)
 //     <details class="message-details"> "Details of message N": copy button
-//       (shown by app.js), [assistant] model, system prompt, and a list:
+//       (shown by app.js), "Create a branch from message N" form, [assistant] model, system prompt, and a list:
 //       tokens, cost, duration
 // data-source holds the Markdown source (copy, text restored on stop).
 //
@@ -193,8 +193,10 @@ export function codeOptions(ctx) {
  * @param {boolean} [options.showReasoning] display returned reasoning
  * @param {boolean} [options.continued] continues the group of the previous
  *   message: no heading (the message itself is the focus target)
+ * @param {string|null} [options.conversationId] adds the "Create a branch
+ *   from message N" form (POST /c/<id>/branch)
  */
-export function renderMessage(ctx, message, index, { showReasoning = true, continued = false } = {}) {
+export function renderMessage(ctx, message, index, { showReasoning = true, continued = false, conversationId = null } = {}) {
   const role = message.role === 'user' ? 'user' : 'assistant';
   const text = messageText(message);
   const reasoning = role === 'assistant' && showReasoning ? reasoningText(message) : null;
@@ -216,7 +218,9 @@ ${heading}${reasoning ? html`<details class="reasoning">
 ` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null, code: codeOptions(ctx) }))}</div>
 <details class="message-details">
 <summary>${ctx.t('message.details', { n: index + 1 })}</summary>
-${continuedDate}<p class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button></p>
+${continuedDate}<div class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button>
+${conversationId ? html`<form class="branch-form" method="post" action="/c/${conversationId}/branch"><input type="hidden" name="index" value="${index}"><button type="submit" class="branch-button">${ctx.t('message.branch', { n: index + 1 })}</button></form>
+` : ''}</div>
 ${info.map((line) => html`<p class="message-info">${line}</p>
 `)}${list.length ? html`<ul class="message-stats">
 ${list.map((line) => html`<li>${line}</li>
@@ -228,11 +232,12 @@ ${list.map((line) => html`<li>${line}</li>
 
 /**
  * Message at `index` of a conversation, grouped with its predecessor if needed.
- * @param {object} [options] displayOptions()
+ * @param {object} [options] displayOptions() + conversationId (branch form)
  */
 export function renderMessageAt(ctx, messages, index, options = {}) {
   return renderMessage(ctx, messages[index], index, {
     showReasoning: options.showReasoning,
+    conversationId: options.conversationId ?? null,
     continued: isContinued(messages, index, options.perPage),
   });
 }

@@ -242,6 +242,27 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     }
   });
 
+  // Branch from a message ("Details of message N" button): a new
+  // conversation with messages 0..index, then go to it. JSON for app.js
+  // ({ok, url, title}), else a redirect.
+  router.post('/c/:id/branch', form, async (req, res, next) => {
+    if (!chat) return next();
+    if (!isValidId(req.params.id)) return wantsJson(req) ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'conversation');
+    const index = /^[0-9]{1,9}$/.test(req.body?.index ?? '') ? Number(req.body.index) : -1;
+    try {
+      const { conversation } = await chat.branch(req.params.id, index, (title) =>
+        req.t('branch.title', { title: title.trim() || req.t('conversation.untitled') }));
+      const url = `/c/${conversation.id}`;
+      if (!wantsJson(req)) return res.redirect(303, url);
+      res.json({ ok: true, url, title: conversation.title });
+    } catch (err) {
+      if (!(err instanceof ChatError)) throw err;
+      const status = err.code === 'not_found' ? 404 : 400;
+      if (wantsJson(req)) return res.status(status).json({ error: err.code });
+      return sendNotFound(req, res, status === 404 ? 'conversation' : 'page');
+    }
+  });
+
   // Language menu links: store the choice in a cookie, go back to the page.
   // A GET with a side effect, acceptable for a display preference (links
   // work everywhere, no form needed).

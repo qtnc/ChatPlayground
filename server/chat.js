@@ -187,7 +187,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       notify(id, (ctx) => ({
         type: 'answer', conversationId: id, index: answerIndex,
         messageCount: conversation.messages.length,
-        html: String(renderMessageAt(ctx, conversation.messages, answerIndex, display)),
+        html: String(renderMessageAt(ctx, conversation.messages, answerIndex, { ...display, conversationId: id })),
       }));
       return;
     }
@@ -266,6 +266,40 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       }));
       return { conversation };
     });
+  }
+
+  /**
+   * Branch: a new conversation holding a copy of messages 0..index, the
+   * settings and the system prompt snapshot of the original, which is not
+   * changed (a pending request goes on; only stored messages are copied).
+   * Placed first in the list (updatedAt = now). A copy ending with a user
+   * message is repaired on display like an interrupted request: its text
+   * goes back to the textarea (edit and resend).
+   * @param {string} conversationId
+   * @param {number} index 0-based index of the last copied message
+   * @param {(title: string) => string} [titleOf] title of the branch from
+   *   the original title (localised by the caller)
+   * @returns {Promise<{conversation}>} the new conversation
+   * @throws {ChatError} invalid_request | not_found (conversation or message)
+   */
+  async function branch(conversationId, index, titleOf = (title) => title) {
+    if (typeof conversationId !== 'string' || !Number.isInteger(index) || index < 0) throw new ChatError('invalid_request');
+    const original = await withLock(conversationId, () => storage.getConversation(conversationId));
+    if (!original) throw new ChatError('not_found');
+    if (index >= original.messages.length) throw new ChatError('invalid_request');
+    const now = new Date().toISOString();
+    const title = titleOf(original.title ?? '').slice(0, MAX_TITLE_LENGTH);
+    const conversation = {
+      id: randomUUID(),
+      title,
+      createdAt: now,
+      updatedAt: now,
+      settings: structuredClone(original.settings ?? defaultSettings(config)),
+      systemPrompt: structuredClone(original.systemPrompt ?? null),
+      messages: structuredClone(original.messages.slice(0, index + 1)),
+    };
+    await withLock(conversation.id, () => storage.saveConversation(conversation));
+    return { conversation };
   }
 
   /**
@@ -389,6 +423,6 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   }
 
   return {
-    send, stop, rename, remove, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
+    send, stop, rename, remove, branch, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
   };
 }
