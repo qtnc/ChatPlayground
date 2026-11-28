@@ -1,0 +1,71 @@
+{
+  "request": {
+    "model": "openai/gpt-oss-120b",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a concise assistant."
+      },
+      {
+        "role": "user",
+        "content": "Reply in Markdown: a level-1 heading \"Test\", then a list of two fruits. Nothing else."
+      },
+      {
+        "role": "assistant",
+        "content": "# Test\n- Apple\n- Banana",
+        "reasoning": "User wants a Markdown reply: a level-1 heading \"Test\", then a list of two fruits. Nothing else. So output:\n\n# Test\n- Apple\n- Banana\n\nThat's it. Ensure no extra text."
+      },
+      {
+        "role": "user",
+        "content": "Add a third fruit. Same format."
+      }
+    ],
+    "max_tokens": 1000
+  },
+  "status": 200,
+  "rateLimit": {
+    "x-ratelimit-limit-requests": "1000",
+    "x-ratelimit-limit-tokens": "8000",
+    "x-ratelimit-remaining-requests": "998",
+    "x-ratelimit-remaining-tokens": "7433",
+    "x-ratelimit-reset-requests": "2m52.8s",
+    "x-ratelimit-reset-tokens": "4.252s"
+  },
+  "body": {
+    "id": "chatcmpl-93462b47-d7c8-451b-98ee-96bdccde8976",
+    "object": "chat.completion",
+    "created": 1795852892,
+    "model": "openai/gpt-oss-120b",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "# Test\n- Apple\n- Banana\n- Cherry",
+          "reasoning": "Add third fruit to the list, same format, no other content. Should be:\n\n# Test\n- Apple\n- Banana\n- Cherry\n\nReturn exactly that."
+        },
+        "logprobs": null,
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "queue_time": 0.216434751,
+      "prompt_tokens": 178,
+      "prompt_time": 0.014711408,
+      "completion_tokens": 54,
+      "completion_time": 0.111416499,
+      "total_tokens": 232,
+      "total_time": 0.126127907,
+      "completion_tokens_details": {
+        "reasoning_tokens": 34
+      }
+    },
+    "usage_breakdown": null,
+    "system_fingerprint": "fp_c868cf1eaa",
+    "x_groq": {
+      "id": "req_01m8gjry4men0t44ypzvmzvybt",
+      "seed": 1245710716
+    },
+    "service_tier": "on_demand"
+  }
+}

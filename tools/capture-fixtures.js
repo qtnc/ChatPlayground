@@ -2,21 +2,39 @@
 // save them as fixtures for the mock stub server.
 //
 // Usage:
-//   node tools/capture-fixtures.js models          GET {baseUrl}models (no quota used)
-//   node tools/capture-fixtures.js chat [model]    ONE chat completion (uses quota!)
+//   node tools/capture-fixtures.js [options] models          GET {baseUrl}models (no chat quota used)
+//   node tools/capture-fixtures.js [options] chat [model]    ONE chat completion (uses quota!)
+//   node tools/capture-fixtures.js [options] followup [model]
+//       ONE chat completion (uses quota!) continuing the conversation of the
+//       last saved chat success: its assistant message is re-sent as the app
+//       would send it (assistantMessages option), then a second user message.
 //
-// The API key is read through server/config.js and never written anywhere:
-// only response bodies (and status) are saved.
+// Options:
+//   --config <file>   configuration file (default: config.json)
+//   --prefix <name>   fixture name prefix, e.g. "groq" -> groq-chat-success.real.json
+//
+// Request bodies are built by server/llm.js (buildRequestBody) with the
+// compatibility options of the configuration, so a capture checks exactly
+// what the app sends. The API key is read through server/config.js and never
+// written anywhere: only request and response bodies (and status) are saved.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import { loadConfig, ROOT_DIR } from '../server/config.js';
+import { buildRequestBody } from '../server/llm.js';
 
 const FIXTURES_DIR = path.join(ROOT_DIR, 'mock', 'fixtures');
-const { config, getApiKey } = loadConfig();
+const { values: opts, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { config: { type: 'string' }, prefix: { type: 'string' } },
+});
+const { config, getApiKey } = loadConfig({ configPath: opts.config });
+const fixtureName = (name) => (opts.prefix ? `${opts.prefix}-${name}` : name);
 
 function headers() {
-  const h = { 'Content-Type': 'application/json', ...config.extraHeaders };
+  const h = { 'Content-Type': 'application/json', Accept: 'application/json', ...config.extraHeaders };
   const key = getApiKey();
   if (key) h.Authorization = `Bearer ${key}`;
   return h;
@@ -24,29 +42,26 @@ function headers() {
 
 function save(name, data) {
   fs.mkdirSync(FIXTURES_DIR, { recursive: true });
-  const file = path.join(FIXTURES_DIR, name);
+  const file = path.join(FIXTURES_DIR, fixtureName(name));
   fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
   console.log(`Saved ${path.relative(ROOT_DIR, file)}`);
 }
 
 async function captureModels() {
   const res = await fetch(new URL('models', config.baseUrl), { headers: headers() });
-  const body = await res.json();
+  const text = await res.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = { nonJsonBody: text }; }
   console.log(`HTTP ${res.status}, ${body.data?.length ?? 0} models`);
-  // Full list kept out of git (large); a trimmed copy is built by the caller.
+  // Full list kept out of git (may be large); a trimmed copy is built by the caller.
   save('models-full.local.json', body);
 }
 
-async function captureChat(model) {
-  const request = {
-    model,
-    messages: [
-      { role: 'system', content: 'You are a concise assistant.' },
-      { role: 'user', content: 'Reply in Markdown: a level-1 heading "Test", then a list of two fruits. Nothing else.' },
-    ],
-    max_tokens: 1000,
-    ...config.extraBody,
-  };
+const compat = () => ({
+  sessionIdField: config.sessionIdField, assistantMessages: config.assistantMessages, maxTokensField: config.maxTokensField,
+});
+
+async function post(request, kind) {
   const started = Date.now();
   const res = await fetch(new URL('chat/completions', config.baseUrl), {
     method: 'POST', headers: headers(), body: JSON.stringify(request),
@@ -55,13 +70,51 @@ async function captureChat(model) {
   let body;
   try { body = JSON.parse(text); } catch { body = { nonJsonBody: text }; }
   console.log(`HTTP ${res.status} in ${Date.now() - started} ms`);
-  save(`chat-${res.ok ? 'success' : 'error'}.real.json`, { request, status: res.status, body });
+  if (!res.ok) console.log(JSON.stringify(body, null, 2));
+  // Rate limit headers (Groq: x-ratelimit-*), useful to understand quotas.
+  const rateLimit = Object.fromEntries([...res.headers].filter(([k]) => k.startsWith('x-ratelimit') || k === 'retry-after'));
+  save(`${kind}-${res.ok ? 'success' : 'error'}.real.json`, { request, status: res.status, rateLimit, body });
 }
 
-const [cmd, arg] = process.argv.slice(2);
+const userMsg = (content) => ({ role: 'user', content });
+
+async function captureChat(model) {
+  const request = buildRequestBody({
+    model,
+    messages: [userMsg('Reply in Markdown: a level-1 heading "Test", then a list of two fruits. Nothing else.')],
+    systemPrompt: 'You are a concise assistant.',
+    settings: { maxTokens: 1000 },
+    sessionId: randomUUID(),
+    extraBody: config.extraBody,
+    compat: compat(),
+  });
+  await post(request, 'chat');
+}
+
+async function captureFollowup(model) {
+  const previous = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, fixtureName('chat-success.real.json')), 'utf8'));
+  const firstUser = previous.request.messages.find((m) => m.role === 'user');
+  const request = buildRequestBody({
+    model,
+    messages: [
+      userMsg(firstUser.content),
+      { role: 'assistant', raw: previous.body.choices[0].message },
+      userMsg('Add a third fruit. Same format.'),
+    ],
+    systemPrompt: 'You are a concise assistant.',
+    settings: { maxTokens: 1000 },
+    sessionId: previous.request.session_id ?? randomUUID(),
+    extraBody: config.extraBody,
+    compat: compat(),
+  });
+  await post(request, 'followup');
+}
+
+const [cmd, arg] = positionals;
 if (cmd === 'models') await captureModels();
 else if (cmd === 'chat') await captureChat(arg || config.defaultModel);
+else if (cmd === 'followup') await captureFollowup(arg || config.defaultModel);
 else {
-  console.error('Usage: node tools/capture-fixtures.js models | chat [model]');
+  console.error('Usage: node tools/capture-fixtures.js [--config file] [--prefix name] models | chat [model] | followup [model]');
   process.exit(1);
 }

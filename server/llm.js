@@ -18,16 +18,34 @@ export class LlmError extends Error {
   }
 }
 
+/** Fields of a message kept by the "standard" assistant messages mode. */
+export const STANDARD_MESSAGE_FIELDS = ['role', 'content', 'name', 'tool_calls', 'tool_call_id'];
+
+function standardMessage(raw) {
+  const out = {};
+  for (const key of STANDARD_MESSAGE_FIELDS) {
+    if (raw[key] !== undefined && raw[key] !== null) out[key] = raw[key];
+  }
+  // Some providers reject a null content: an empty string is equivalent.
+  if (out.content === undefined) out.content = '';
+  return out;
+}
+
 /**
  * Convert stored messages to upstream messages. Stored assistant (and future
- * tool) messages keep the provider's message in `raw`, re-sent unchanged;
- * other messages are reduced to {role, content}. Our metadata (date, usage,
- * cost, model…) is never sent.
+ * tool) messages keep the provider's message in `raw`: re-sent unchanged
+ * (mode "raw", needed by OpenRouter for reasoning_details) or reduced to the
+ * standard fields (mode "standard", for providers rejecting extra fields
+ * such as reasoning or reasoning_content). Other messages are reduced to
+ * {role, content}. Our metadata (date, usage, cost, model…) is never sent.
  */
-export function toUpstreamMessages(messages, systemPrompt) {
+export function toUpstreamMessages(messages, systemPrompt, { assistantMessages = 'raw' } = {}) {
   const out = [];
   if (typeof systemPrompt === 'string' && systemPrompt.trim()) out.push({ role: 'system', content: systemPrompt });
-  for (const m of messages) out.push(m.raw ?? { role: m.role, content: m.content });
+  for (const m of messages) {
+    if (!m.raw) out.push({ role: m.role, content: m.content });
+    else out.push(assistantMessages === 'standard' ? standardMessage(m.raw) : m.raw);
+  }
   return out;
 }
 
@@ -35,16 +53,20 @@ export function toUpstreamMessages(messages, systemPrompt) {
  * Build the request body.
  * `extraBody` (config) is the base; explicit fields of this request win.
  * settings: {temperature, maxTokens, reasoningEffort} — null/undefined = provider default.
+ * compat (config): {sessionIdField, assistantMessages, maxTokensField}, see
+ * server/config.js; the defaults are OpenRouter's.
  */
-export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {} }) {
-  const body = { ...structuredClone(extraBody), model, messages: toUpstreamMessages(messages, systemPrompt) };
+export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {} }) {
+  const { sessionIdField = 'session_id', assistantMessages = 'raw', maxTokensField = 'max_tokens' } = compat;
+  const body = { ...structuredClone(extraBody), model, messages: toUpstreamMessages(messages, systemPrompt, { assistantMessages }) };
   if (typeof settings.temperature === 'number') body.temperature = settings.temperature;
-  if (Number.isInteger(settings.maxTokens) && settings.maxTokens > 0) body.max_tokens = settings.maxTokens;
+  if (Number.isInteger(settings.maxTokens) && settings.maxTokens > 0) body[maxTokensField] = settings.maxTokens;
   if (typeof settings.reasoningEffort === 'string' && settings.reasoningEffort) {
     body.reasoning = { ...(body.reasoning ?? {}), effort: settings.reasoningEffort };
   }
-  // OpenRouter: sticky routing key for prompt caching (also pins the model for routers).
-  if (sessionId) body.session_id = sessionId;
+  // OpenRouter: sticky routing key for prompt caching (also pins the model
+  // for routers). Not sent when sessionIdField is null/"" (strict providers).
+  if (sessionId && sessionIdField) body[sessionIdField] = sessionId;
   return body;
 }
 
@@ -126,7 +148,11 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
    * @throws {LlmError}
    */
   async function complete(request, signal) {
-    const body = buildRequestBody({ ...request, extraBody: config.extraBody });
+    const body = buildRequestBody({
+      ...request,
+      extraBody: config.extraBody,
+      compat: { sessionIdField: config.sessionIdField, assistantMessages: config.assistantMessages, maxTokensField: config.maxTokensField },
+    });
     const timeoutSignal = AbortSignal.timeout(timeout);
     const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     const started = Date.now();

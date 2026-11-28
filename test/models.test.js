@@ -9,13 +9,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { ROOT_DIR } from '../server/config.js';
-import { pricePerMillion, normalizeModel, normalizeModels, createModels } from '../server/models.js';
+import { pricePerMillion, normalizeModel, normalizeModels, createModels, tokenPricing } from '../server/models.js';
 import { modelDetails } from '../server/views/models.js';
 import { createMockServer } from '../mock/server.js';
 import { createApp } from '../server/app.js';
 import { setupWebSocket } from '../server/ws.js';
 import { JobManager } from '../server/jobs.js';
-import { createLlmClient } from '../server/llm.js';
+import { createLlmClient, computeCost } from '../server/llm.js';
 import { createChat } from '../server/chat.js';
 import { tempStorage } from './helpers.js';
 
@@ -86,6 +86,38 @@ test('normalizeModels on the real full list (when captured locally)', { skip: !f
   assert.equal(new Set(models.map((m) => m.id)).size, models.length, 'ids unique');
   const auto = models.find((m) => m.id === 'openrouter/auto');
   if (auto) assert.equal(auto.variablePricing, true);
+});
+
+test('normalizeModels on the real Groq list: other field names, non-text models left out', () => {
+  const groq = JSON.parse(fs.readFileSync(new URL('../mock/fixtures/groq-models.real.json', import.meta.url), 'utf8'));
+  const models = normalizeModels(groq, { baseUrl: 'https://api.groq.com/openai/v1/' });
+  const ids = models.map((m) => m.id);
+  assert.ok(!ids.some((id) => id.startsWith('whisper') || id.startsWith('canopylabs/orpheus')), 'transcription and speech models left out');
+  const gpt = models.find((m) => m.id === 'openai/gpt-oss-120b');
+  assert.equal(gpt.name, 'GPT OSS 120B');
+  assert.equal(gpt.contextLength, 131072);
+  assert.equal(gpt.maxCompletionTokens, 65536);
+  assert.deepEqual(gpt.inputModalities, ['text']);
+  assert.equal(gpt.pricing.input, 0.15);
+  assert.equal(gpt.pricing.output, 0.6);
+  assert.equal(gpt.tools, true);
+  assert.ok(gpt.supportedParameters.includes('temperature') && gpt.supportedParameters.includes('max_tokens'));
+  assert.ok(!gpt.supportedParameters.includes('reasoning'), 'reasoning effort not offered (efforts and field unknown)');
+  assert.deepEqual(models.find((m) => m.id === 'qwen/qwen3.8-27b').inputModalities, ['text', 'image']);
+
+  // Groq returns no usage.cost: cost computed from the model prices.
+  const answer = JSON.parse(fs.readFileSync(new URL('../mock/fixtures/groq-chat-success.real.json', import.meta.url), 'utf8')).body;
+  const expected = answer.usage.prompt_tokens * 0.15e-6 + answer.usage.completion_tokens * 0.6e-6;
+  assert.ok(Math.abs(computeCost(answer.usage, tokenPricing(gpt)) - expected) < 1e-12);
+});
+
+test('tokenPricing: per-token prices, null when unknown or variable', () => {
+  assert.equal(tokenPricing(null), null);
+  assert.equal(tokenPricing(normalizeModel({ id: 'r', pricing: { prompt: '-1', completion: '-1' } })), null, 'router');
+  assert.deepEqual(tokenPricing(normalizeModel({ id: 'm', pricing: { prompt: '0.000002', completion: '0.00001' } })), {
+    prompt: 0.000002, completion: 0.00001, input_cache_read: undefined, input_cache_write: undefined,
+  });
+  assert.equal(computeCost({ prompt_tokens: 10, completion_tokens: 0 }, tokenPricing(normalizeModel({ id: 'f', pricing: { prompt: '0', completion: '0' } }))), 0, 'free model costs 0');
 });
 
 test('modelDetails: localised detail lines', () => {

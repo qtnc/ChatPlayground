@@ -6,4 +6,4 @@ node_modules/
 data/
 config.json
 *.local.json
-data-mock/
+data-*/

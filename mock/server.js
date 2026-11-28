@@ -2,7 +2,8 @@
 // development without spending real quota. Fully independent from server/
 // (no shared code); the application is pointed at it through "baseUrl".
 //
-// Usage: node mock/server.js [--port 3001] [--delay 800] [--slow 15000] [--verbose]
+// Usage: node mock/server.js [--port 3001] [--delay 800] [--slow 15000] [--strict] [--verbose]
+//   --strict      every request is checked like #strict below
 //
 // Endpoints:
 //   GET  /v1/models             -> mock/fixtures/models.json
@@ -19,9 +20,14 @@
 //   #long         long multi-section answer
 //   #reasoning    include reasoning text (also when the request asks for reasoning)
 //   #nousage      no usage object
+//   #nocost       usage without cost (like Groq: the app computes it from prices)
 //   #empty        empty content
 //   #length       finish_reason "length"
 //   #buttons      answer ending with a suggested replies block (```buttons)
+//   #strict       strict provider (like Groq): a top-level property outside
+//                 the standard Chat Completions set (session_id, reasoning…)
+//                 is rejected with HTTP 400, body copied from a real Groq
+//                 error (fixtures/groq-chat-error.real.json)
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -43,6 +49,15 @@ const ERRORS = {
   500: { message: 'Internal Server Error (simulated)', code: 500 },
   502: { message: 'Provider returned error (simulated)', code: 502, metadata: { provider_name: 'Mock', raw: 'upstream connection reset' } },
 };
+
+// Standard Chat Completions request properties (OpenAI, plus Groq's
+// reasoning_format / include_reasoning). Anything else fails in strict mode.
+const STANDARD_PARAMS = new Set([
+  'model', 'messages', 'temperature', 'top_p', 'max_tokens', 'max_completion_tokens', 'stop', 'seed', 'n',
+  'stream', 'stream_options', 'tools', 'tool_choice', 'parallel_tool_calls', 'response_format',
+  'frequency_penalty', 'presence_penalty', 'logprobs', 'top_logprobs', 'logit_bias', 'user',
+  'reasoning_effort', 'reasoning_format', 'include_reasoning', 'metadata', 'service_tier',
+]);
 
 const ANSWERS = [
   (turn, prompt) => `# Mock answer ${turn}
@@ -110,7 +125,7 @@ function isFree(model) {
   return model === 'openrouter/free' || model.endsWith(':free');
 }
 
-export function createMockServer({ delay = 800, slow = 15000, verbose = false, log = console.log } = {}) {
+export function createMockServer({ delay = 800, slow = 15000, strict = false, verbose = false, log = console.log } = {}) {
   const modelsFixture = fs.readFileSync(path.join(FIXTURES, 'models.json'));
   const sessions = new Map(); // session key -> previous prompt tokens (cache simulation)
   let counter = 0;
@@ -181,6 +196,10 @@ ${BUTTONS_BLOCK}`;
         },
         completion_tokens_details: { reasoning_tokens: reasoningTokens, image_tokens: 0, audio_tokens: 0 },
       };
+      if (keywords.has('#nocost')) {
+        delete response.usage.cost;
+        delete response.usage.cost_details;
+      }
     }
     return response;
   }
@@ -211,6 +230,13 @@ ${BUTTONS_BLOCK}`;
       `params=${JSON.stringify(params)}${keywords.size ? ` keywords=${[...keywords].join(',')}` : ''}`);
     if (verbose) log(JSON.stringify(body, null, 2));
 
+    if (strict || keywords.has('#strict')) {
+      const unsupported = Object.keys(body).find((k) => !STANDARD_PARAMS.has(k));
+      if (unsupported) {
+        log(`[mock] -> HTTP 400 (strict: ${unsupported})`);
+        return sendJson(res, 400, { error: { message: `property '${unsupported}' is unsupported`, type: 'invalid_request_error' } });
+      }
+    }
     if (keywords.has('#network')) {
       log('[mock] -> connection destroyed');
       return req.socket.destroy();
@@ -268,10 +294,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       port: { type: 'string', default: process.env.MOCK_PORT || '3001' },
       delay: { type: 'string', default: '800' },
       slow: { type: 'string', default: '15000' },
+      strict: { type: 'boolean', default: false },
       verbose: { type: 'boolean', default: false },
     },
   });
-  const server = createMockServer({ delay: Number(values.delay), slow: Number(values.slow), verbose: values.verbose });
+  const server = createMockServer({ delay: Number(values.delay), slow: Number(values.slow), strict: values.strict, verbose: values.verbose });
   server.on('error', (err) => {
     console.error(err.code === 'EADDRINUSE' ? `Mock: port ${values.port} already in use.` : `Mock error: ${err.message}`);
     process.exit(1);

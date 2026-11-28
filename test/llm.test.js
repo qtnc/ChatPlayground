@@ -65,6 +65,49 @@ test('request body: settings mapping, session id, extraBody as base', () => {
   assert.deepEqual(Object.keys(defaults).sort(), ['messages', 'model'], 'null settings = provider defaults');
 });
 
+test('compatibility: no session id, standard assistant messages, max_completion_tokens', () => {
+  const settings = { temperature: null, maxTokens: 300, reasoningEffort: null };
+  const base = { model: 'm', messages: stored, sessionId: 'sid', settings };
+
+  const openrouter = buildRequestBody(base);
+  assert.equal(openrouter.session_id, 'sid', 'default: session_id sent');
+  assert.equal(openrouter.max_tokens, 300, 'default: max_tokens');
+  assert.deepEqual(openrouter.messages[1], stored[1].raw, 'default: raw assistant message');
+
+  const renamed = buildRequestBody({ ...base, compat: { sessionIdField: 'user' } });
+  assert.equal(renamed.user, 'sid');
+  assert.equal(renamed.session_id, undefined);
+
+  for (const sessionIdField of [null, '']) {
+    const body = buildRequestBody({ ...base, compat: { sessionIdField } });
+    assert.ok(!('session_id' in body), `no session id with ${JSON.stringify(sessionIdField)}`);
+  }
+
+  const strict = buildRequestBody({ ...base, compat: { assistantMessages: 'standard', maxTokensField: 'max_completion_tokens' } });
+  assert.deepEqual(strict.messages[1], { role: 'assistant', content: 'Hi' }, 'reasoning, reasoning_details, refusal removed');
+  assert.equal(strict.max_completion_tokens, 300);
+  assert.ok(!('max_tokens' in strict));
+  assert.deepEqual(stored[1].raw.reasoning_details.length, 1, 'stored message unchanged');
+
+  const toolCall = { role: 'assistant', content: null, tool_calls: [{ id: 't1', type: 'function', function: { name: 'f', arguments: '{}' } }], reasoning_content: 'x' };
+  const withTools = buildRequestBody({ ...base, messages: [userMsg('x'), { role: 'assistant', raw: toolCall }], compat: { assistantMessages: 'standard' } });
+  assert.deepEqual(withTools.messages[1], { role: 'assistant', content: '', tool_calls: toolCall.tool_calls }, 'tool calls kept, null content as empty string');
+});
+
+test('client sends the compatibility options of the config', async () => {
+  let sent;
+  const fetchImpl = async (url, init) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }), { status: 200 });
+  };
+  const config = { baseUrl: 'http://x/v1/', extraBody: {}, extraHeaders: {}, requestTimeoutSeconds: 5, sessionIdField: null, assistantMessages: 'standard', maxTokensField: 'max_completion_tokens' };
+  const client = createLlmClient({ config, getApiKey: () => null, fetchImpl });
+  await client.complete({ model: 'm', messages: stored, sessionId: 'sid', settings: { maxTokens: 10 } });
+  assert.ok(!('session_id' in sent));
+  assert.equal(sent.max_completion_tokens, 10);
+  assert.deepEqual(sent.messages[1], { role: 'assistant', content: 'Hi' });
+});
+
 test('usage normalisation and cost', () => {
   const usage = {
     prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200,

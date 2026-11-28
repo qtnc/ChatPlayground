@@ -47,6 +47,10 @@ test('clear errors', () => {
     [{ apiKeyFile: 'test.key', extraBody: [] }, /"extraBody"/],
     [{ apiKeyFile: 'test.key', numberLocale: 'not a locale!' }, /"numberLocale"/],
     [{ apiKeyFile: 'test.key', numberLocale: 12 }, /"numberLocale"/],
+    [{ apiKeyFile: 'test.key', sessionIdField: 'bad name' }, /"sessionIdField"/],
+    [{ apiKeyFile: 'test.key', sessionIdField: false }, /"sessionIdField"/],
+    [{ apiKeyFile: 'test.key', assistantMessages: 'clean' }, /"assistantMessages"/],
+    [{ apiKeyFile: 'test.key', maxTokensField: 'maxTokens' }, /"maxTokensField"/],
   ];
   for (const [config, pattern] of cases) {
     const dir = tempProject(config);
@@ -57,6 +61,20 @@ test('clear errors', () => {
 test('numberLocale: null by default, a language tag when set', () => {
   assert.equal(loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key' }) }).config.numberLocale, null);
   assert.equal(loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key', numberLocale: 'de-CH' }) }).config.numberLocale, 'de-CH');
+});
+
+test('compatibility options: OpenRouter defaults, other values accepted', () => {
+  const defaults = loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key' }) }).config;
+  assert.equal(defaults.sessionIdField, 'session_id');
+  assert.equal(defaults.assistantMessages, 'raw');
+  assert.equal(defaults.maxTokensField, 'max_tokens');
+  const strict = loadConfig({ rootDir: tempProject({
+    apiKeyFile: 'test.key', sessionIdField: null, assistantMessages: 'standard', maxTokensField: 'max_completion_tokens',
+  }) }).config;
+  assert.equal(strict.sessionIdField, null);
+  assert.equal(strict.assistantMessages, 'standard');
+  assert.equal(strict.maxTokensField, 'max_completion_tokens');
+  assert.equal(loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key', sessionIdField: '' }) }).config.sessionIdField, '');
 });
 
 test('empty key file is an error', () => {

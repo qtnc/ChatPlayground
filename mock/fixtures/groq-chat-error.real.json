@@ -1,0 +1,25 @@
+{
+  "request": {
+    "model": "openai/gpt-oss-120b",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a concise assistant."
+      },
+      {
+        "role": "user",
+        "content": "Reply in Markdown: a level-1 heading \"Test\", then a list of two fruits. Nothing else."
+      }
+    ],
+    "max_tokens": 1000,
+    "session_id": "5de9e986-5a7e-4dd4-a569-8885e9e0bc80"
+  },
+  "status": 400,
+  "rateLimit": {},
+  "body": {
+    "error": {
+      "message": "property 'session_id' is unsupported",
+      "type": "invalid_request_error"
+    }
+  }
+}

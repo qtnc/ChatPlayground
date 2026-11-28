@@ -143,7 +143,10 @@ let server;
 let wsApi;
 let storage;
 let base;
-const MODELS = new Map([['openrouter/free', { id: 'openrouter/free', name: 'Free', contextLength: 10000 }]]);
+const MODELS = new Map([
+  ['openrouter/free', { id: 'openrouter/free', name: 'Free', contextLength: 10000 }],
+  ['paid/model', { id: 'paid/model', name: 'Paid', contextLength: 10000, pricing: { input: 2, output: 10, cacheRead: null, cacheWrite: null } }],
+]);
 const models = { nameOf: (id) => MODELS.get(id)?.name ?? id, peek: (id) => MODELS.get(id) ?? null, list: async () => [...MODELS.values()], get: async (id) => MODELS.get(id) ?? null };
 
 before(async () => {
@@ -263,5 +266,19 @@ test('totals request: conversation without answer is empty', async () => {
   const c = await client();
   const reply = await c.request('totals', { conversationId: id });
   assert.deepEqual({ empty: reply.empty, summary: reply.summary, html: reply.html }, { empty: true, summary: '', html: '' });
+  c.close();
+});
+
+test('answer without usage.cost (Groq): cost computed from the model prices', async () => {
+  const id = randomUUID();
+  await storage.saveConversation({ id, title: 'T', createdAt: date, updatedAt: date, settings: { model: 'paid/model' }, systemPrompt: null, messages: [] });
+  const c = await client();
+  await c.request('hello', { conversationId: id });
+  await c.request('send', { conversationId: id, text: 'price please #nocost' });
+  await c.next('answer');
+  const answer = (await storage.getConversation(id)).messages.at(-1);
+  assert.equal(answer.usage.cost, undefined, 'no cost from the provider');
+  const expected = answer.usage.prompt_tokens * 2e-6 + answer.usage.completion_tokens * 10e-6;
+  assert.ok(Math.abs(answer.cost - expected) < 1e-12, `computed cost ${answer.cost}`);
   c.close();
 });

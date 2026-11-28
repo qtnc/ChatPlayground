@@ -4,14 +4,33 @@
     {
       "name": "app-mock",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "start:mock"],
+      "runtimeArgs": [
+        "run",
+        "start:mock"
+      ],
       "port": 3000
     },
     {
       "name": "mock",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "mock", "--", "--slow", "8000"],
+      "runtimeArgs": [
+        "run",
+        "mock",
+        "--",
+        "--slow",
+        "8000"
+      ],
       "port": 3001
+    },
+    {
+      "name": "app-groq",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server/index.js",
+        "--config",
+        "config.groq.local.json"
+      ],
+      "port": 3002
     }
   ]
 }

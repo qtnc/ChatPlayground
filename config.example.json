@@ -17,5 +17,8 @@
   "showReasoning": true,
   "focusOnAnswer": "auto",
   "titleWords": 8,
-  "numberLocale": null
+  "numberLocale": null,
+  "sessionIdField": "session_id",
+  "assistantMessages": "raw",
+  "maxTokensField": "max_tokens"
 }

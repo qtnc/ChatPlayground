@@ -9,6 +9,7 @@ import { renderMessageAt, renderError, displayOptions } from './views/messages.j
 import { LlmError } from './llm.js';
 import { layoutTitle, conversationOptionsLabel } from './views/layout.js';
 import { effectiveSettings } from './parameters.js';
+import { tokenPricing } from './models.js';
 import { snapshotOf } from './system-prompts.js';
 
 export const MAX_MESSAGE_LENGTH = 200_000;
@@ -120,12 +121,15 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       await storage.saveConversation(conversation);
       const index = conversation.messages.length - 1;
 
+      const model = models?.peek(conversation.settings.model) ?? null;
       const request = {
         model: conversation.settings.model,
         messages: conversation.messages,
         systemPrompt: conversation.systemPrompt?.content ?? null,
-        settings: effectiveSettings(conversation.settings, models?.peek(conversation.settings.model) ?? null),
+        settings: effectiveSettings(conversation.settings, model),
         sessionId: conversation.id,
+        // Cost computed from the model prices when the answer has no usage.cost.
+        pricing: tokenPricing(model),
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
       const done = jobs.start(id, (signal) => llm.complete(request, signal))

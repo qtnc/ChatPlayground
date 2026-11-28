@@ -111,3 +111,23 @@ test('invalid requests', async () => {
   assert.equal((await chat(ask('x', { stream: true }))).status, 400);
   assert.equal((await fetch(`${base}nothing`)).status, 404);
 });
+
+test('strict mode rejects non-standard properties like Groq', async () => {
+  const realGroq = JSON.parse(fs.readFileSync(new URL('../mock/fixtures/groq-chat-error.real.json', import.meta.url), 'utf8'));
+  const res = await chat(ask('Hi #strict', { session_id: 'abc', max_tokens: 10 }));
+  assert.equal(res.status, realGroq.status);
+  assert.deepEqual(await res.json(), realGroq.body, 'same body as the real Groq error');
+  const ok = await chat(ask('Hi #strict', { max_completion_tokens: 10, user: 'u' }));
+  assert.equal(ok.status, 200, 'standard properties accepted');
+
+  const strictServer = createMockServer({ delay: 5, strict: true, log: () => {} });
+  await new Promise((resolve) => strictServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const r = await fetch(`http://127.0.0.1:${strictServer.address().port}/v1/chat/completions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ask('Hi', { reasoning: { effort: 'low' } })),
+    });
+    assert.equal(r.status, 400, 'strict option applies without keyword');
+  } finally {
+    strictServer.close();
+  }
+});

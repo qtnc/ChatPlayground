@@ -43,8 +43,19 @@ decisions here, propose a commit).
 - Terminal 2: `npm run dev:mock` (app with `config.mock.json`, data in `data-mock/`).
 - Keywords in a prompt trigger behaviours (`#slow`, `#timeout`, `#error429`,
   `#reasoning`, `#long`…): full list at the top of `mock/server.js`.
-- Real response shapes: `mock/fixtures/*.real.json`; refresh with
-  `tools/capture-fixtures.js` (the `chat` command uses quota).
+- Real response shapes: `mock/fixtures/*.real.json` (OpenRouter) and
+  `mock/fixtures/groq-*.real.json` (Groq); refresh with
+  `tools/capture-fixtures.js [--config file] [--prefix name]` (the `chat`
+  and `followup` commands use quota).
+- Groq free key: `groq.key` (never read it), config
+  `config.groq.local.json`, launch configuration `app-groq`. Very limited
+  quota (requests and tokens per minute/day): avoid real requests.
+
+## Accessibility checks
+
+Automated accessibility checks (axe-core audit, keyboard pass, visual
+checks, source review) are described in `plan.md`, "On-demand
+accessibility checks". Run them only when the user asks.
 
 ## Stack
 
@@ -205,3 +216,15 @@ decisions here, propose a commit).
   settings change. Context = last answer's prompt + completion tokens
   against the selected model's context length (else the last answer's
   model).
+- Provider compatibility options (defaults = OpenRouter): `sessionIdField`
+  (`null`/`""` = not sent; Groq and OpenAI reject `session_id`),
+  `assistantMessages` (`raw` re-sends the provider message unchanged,
+  `standard` keeps role/content/name/tool_calls/tool_call_id),
+  `maxTokensField` (`max_tokens` | `max_completion_tokens`). Applied only
+  in `buildRequestBody()`.
+- Models from other providers: `normalizeModel` also reads Groq's field
+  names (top-level modalities, `max_completion_tokens`, `context_window`,
+  `supported_sampling_parameters` + `supported_features`). Reasoning
+  effort is offered only from OpenRouter-style `supported_parameters`.
+- Cost: `usage.cost` when returned, otherwise computed from the model
+  prices (`tokenPricing(model)` passed by chat.js); unknown otherwise.

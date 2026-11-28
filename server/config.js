@@ -25,7 +25,14 @@ export const DEFAULTS = Object.freeze({
   focusOnAnswer: 'auto',
   titleWords: 8,
   numberLocale: null,
+  // Provider compatibility (defaults: OpenRouter).
+  sessionIdField: 'session_id',
+  assistantMessages: 'raw',
+  maxTokensField: 'max_tokens',
 });
+
+const ASSISTANT_MESSAGE_MODES = ['raw', 'standard'];
+const MAX_TOKENS_FIELDS = ['max_tokens', 'max_completion_tokens'];
 
 const FOCUS_MODES = ['always', 'auto', 'never'];
 
@@ -92,6 +99,15 @@ function validate(cfg) {
       valid = false;
     }
     if (!valid) throw new ConfigError(`"numberLocale" must be null or a language tag such as "de-CH" (got ${JSON.stringify(cfg.numberLocale)}).`);
+  }
+  if (cfg.sessionIdField !== null && (typeof cfg.sessionIdField !== 'string' || !/^[A-Za-z_][\w-]*$|^$/.test(cfg.sessionIdField))) {
+    throw new ConfigError(`"sessionIdField" must be a field name such as "session_id", or null/"" to send no session id (got ${JSON.stringify(cfg.sessionIdField)}).`);
+  }
+  if (!ASSISTANT_MESSAGE_MODES.includes(cfg.assistantMessages)) {
+    throw new ConfigError(`"assistantMessages" must be one of: ${ASSISTANT_MESSAGE_MODES.join(', ')}.`);
+  }
+  if (!MAX_TOKENS_FIELDS.includes(cfg.maxTokensField)) {
+    throw new ConfigError(`"maxTokensField" must be one of: ${MAX_TOKENS_FIELDS.join(', ')}.`);
   }
 }
 

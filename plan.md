@@ -30,11 +30,13 @@ work can resume from a fresh conversation with no other context.
 6. If a step reveals that the plan is wrong or incomplete, update the plan
    first (and say so in the Progress log) rather than silently diverging.
 
-Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
+Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 
 ## Current status
 
-- **Next step: Step 16 — Accessibility review.**
+- **Current step: Step 17 — Provider compatibility and packaging** `[~]`:
+  compatibility part done (options, Groq test, mock `#strict`/`#nocost`);
+  packaging part (README, LICENSE) to do. (Step 16 skipped, see its section.)
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
@@ -705,6 +707,22 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     after the first answer, updated after the second one with the details
     open, identical on reload, context percentage changes when switching to
     a model with a smaller context (Pixtral 128 000).
+- 2026-11-28 — Step 16 skipped (user decision): no full manual screen
+  reader campaign before the first GitHub release; accessibility issues
+  are fixed one by one when the user notices them. The automated checks
+  are kept as an on-demand procedure ("On-demand accessibility checks",
+  after step 17), not run now.
+- 2026-11-28 — Step 17, first part (compatibility): config options
+  `sessionIdField`, `assistantMessages` (`raw`/`standard`),
+  `maxTokensField`; `tools/capture-fixtures.js` takes `--config` and
+  `--prefix`, builds bodies with `buildRequestBody` and has a `followup`
+  command (second turn re-sending the captured assistant message); real
+  Groq test (results in the step section); Groq `/models` fields
+  normalised; cost computed from model prices when `usage.cost` is
+  missing (was never wired); mock keywords `#strict` (Groq-like 400 on
+  non-standard properties, also `--strict`) and `#nocost`; `.gitignore`
+  `data-*/`. One flaky run of "first message creates the conversation…"
+  (chat.test.js, timing), passed on 4 reruns. Next: README + LICENSE.
 
 ---
 
@@ -1090,18 +1108,115 @@ labelled group and a click sends the expected text.
 **Done when**: totals are correct (unit test) and displayed after each answer
 and on reload.
 
-### Step 16 — Accessibility review
-- [ ] JAWS + Chrome first, then NVDA + Firefox, VoiceOver macOS/iOS,
+### Step 16 — Accessibility review (skipped)
+- [-] JAWS + Chrome first, then NVDA + Firefox, VoiceOver macOS/iOS,
       TalkBack: headings navigation, live announcements, dialogs (focus in,
       Escape, focus return), focus after each action, pagination, sidebar.
-- [ ] Keyboard-only pass, visible focus, contrast, zoom 200 %, mobile width.
+- [-] Keyboard-only pass, visible focus, contrast, zoom 200 %, mobile width.
 
-**Done when**: the user has tested with JAWS + Chrome and reported issues are fixed.
+Skipped by user decision (2026-11-28): issues are handled one by one as the
+user notices them in daily use (JAWS + Chrome). Other screen readers: left
+to later / user reports. The automated part is kept below as an on-demand
+procedure.
 
-### Step 17 — Packaging
-- [ ] `README.md` (purpose, install, config, mock, accessibility notes), `LICENSE`.
+### Step 17 — Provider compatibility and packaging
 
-**Done when**: a fresh clone can be installed and started by following the README.
+Context (assessment of 2026-11-28, from the code, not tested against other
+providers): the basic Chat Completions flow is standard, but some
+OpenRouter specifics may cause HTTP 400 errors elsewhere (Groq, OpenAI,
+Gemini's OpenAI-compatible endpoint, Mistral, DeepSeek, Ollama, LM
+Studio, llama.cpp…). Without OpenRouter's /models fields, model names,
+prices, context length and reasoning effort are missing; without
+`usage.cost`, costs are unknown (degraded, no error).
+
+Compatibility options (first part, before the README). Each new option
+goes to `DEFAULTS` in `server/config.js`, its validation and
+`config.example.json`; defaults keep the current OpenRouter behaviour.
+- [x] Option to not send `session_id` (OpenAI, and probably Groq, reject
+      unknown parameters). E.g. `sessionIdField`: `"session_id"` (default)
+      or `null`.
+- [x] Option to re-send only the standard fields of stored assistant
+      messages (`role`, `content`, `tool_calls`, `name`…) instead of the raw
+      message (DeepSeek rejects `reasoning_content` in input; other
+      providers may reject `reasoning`, `annotations`…). Default: raw
+      (needed by OpenRouter for `reasoning_details`).
+      → `assistantMessages`: `"raw"` | `"standard"`.
+- [x] Optional: name of the max tokens field (`max_tokens` default, or
+      `max_completion_tokens`, required by recent OpenAI models).
+- [x] Unit tests of the request body for each option.
+- [x] If the user provides a key for another provider (e.g. Groq free
+      tier): one short real test, results recorded here.
+
+Groq results (2026-11-28, `openai/gpt-oss-120b`, 3 chat requests + 1
+/models, fixtures `mock/fixtures/groq-*.real.json`):
+- `session_id` rejected: HTTP 400 `property 'session_id' is unsupported`
+  (`invalid_request_error`). Works with `"sessionIdField": null`.
+- Raw assistant messages (with `reasoning`) accepted on the next turn:
+  `assistantMessages` can stay `"raw"`. `max_tokens` accepted.
+- Answer: `message.reasoning` (displayed like OpenRouter's), usage without
+  `cost` (plus Groq timings), `x_groq`, `usage_breakdown`. Rate limit
+  headers `x-ratelimit-*` (free tier seen: 8000 tokens/min).
+- `/models` is rich, with other field names than OpenRouter: name,
+  `context_length`/`context_window`, `max_completion_tokens`, top-level
+  `input_modalities`/`output_modalities` (audio/speech models), pricing
+  as OpenRouter strings, `supported_sampling_parameters`,
+  `supported_features` (tools, reasoning). `normalizeModel` now reads
+  these; transcription/speech models are left out. Reasoning effort is
+  not offered for Groq (no efforts listed, Groq expects
+  `reasoning_effort`, not `reasoning.effort`); `extraBody` can set it.
+- Cost was "unknown": `computeCost` from model prices had never been
+  wired (OpenRouter always returns `usage.cost`). Fixed: chat.js passes
+  `tokenPricing(model)`; verified with the mock (`#nocost`), not with a
+  further real request.
+- Local config used: `config.groq.local.json` (git-ignored), launch
+  configuration `app-groq` (port 3002, data in `data-groq/`).
+
+Packaging (second part):
+- [ ] `README.md`: purpose, install, config, mock, accessibility notes,
+      and a "Compatibility" section: tested (OpenRouter), expected to work
+      with reduced features (other OpenAI-compatible endpoints: what is
+      missing), settings to use per provider (options above), out of scope
+      (native Anthropic / Gemini APIs, Azure OpenAI).
+- [ ] `LICENSE`.
+
+**Done when**: the options are tested (unit tests), and a fresh clone can
+be installed and started by following the README.
+
+### On-demand accessibility checks (run only when the user asks)
+
+Run with the mock (`mock` + `app-mock` launch configurations) in the
+browser pane. Report findings to the user before fixing; fixes follow the
+usual rules (no hack for one screen reader that degrades another).
+
+1. **Automated audit (axe-core)**: inject axe-core into the page from a CDN
+   (pinned version, e.g. `https://cdnjs.cloudflare.com/ajax/libs/axe-core/<version>/axe.min.js`;
+   audit only, never a project dependency), run `axe.run()` and list the
+   violations on:
+   - new conversation page (`/`), a conversation with several message
+     pages (`?page=1` and last page), sidebar collapsed and expanded,
+     conversation list page 2 (`?cpage=2`);
+   - each modal dialog open: model choice (list loaded, filter typed),
+     parameters (also after an invalid value), system prompts (list,
+     create, edit, delete forms), rename (also after an empty title),
+     delete;
+   - pages without JavaScript: model, parameters, system prompt pages,
+     rename and delete confirmation pages, 404, error block of a failed
+     request (`#error429`), an answer with suggested replies (`#buttons`)
+     and reasoning (`#reasoning`), the totals block open.
+2. **Keyboard-only pass**: send (Ctrl+Enter and button), stop, error,
+   catch-up after reconnection; each dialog: focus on opening, Escape and
+   Cancel, focus return to the opening link; rename / delete (current and
+   other conversation); pagination links; sidebar toggle; language menu.
+   Check where the focus lands after every action and that nothing
+   focusable is hidden or unreachable.
+3. **Visual checks**: visible focus on every control, contrast in light
+   and dark mode (`resize_window` colorScheme), zoom 200 % (no horizontal
+   scroll, nothing cut off), mobile width (375 px).
+4. **Source review against the rules of `CLAUDE.md`**: one H1 outside
+   dialogs and one per dialog, a single live region used only through
+   `announce()`, no `target` on links, every UI string in both locales,
+   unique ids, labels on every field, `aria-describedby` / `aria-invalid`
+   on fields with errors.
 
 ### Later / optional (not scheduled)
 - File upload (text files inline, images as data URLs for vision models).

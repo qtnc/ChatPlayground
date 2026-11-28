@@ -19,6 +19,18 @@ export function pricePerMillion(value) {
   return Number((n * PER_MILLION).toPrecision(12));
 }
 
+/**
+ * Pricing of a normalised model in the per-token form of computeCost()
+ * (server/llm.js), used when the provider returns no usage.cost (Groq…).
+ * null when the model is unknown or its price varies (routers).
+ */
+export function tokenPricing(model) {
+  if (!model?.pricing || model.variablePricing) return null;
+  const perToken = (v) => (typeof v === 'number' ? v / PER_MILLION : undefined);
+  const p = model.pricing;
+  return { prompt: perToken(p.input), completion: perToken(p.output), input_cache_read: perToken(p.cacheRead), input_cache_write: perToken(p.cacheWrite) };
+}
+
 const stringList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 const positiveInt = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 
@@ -44,7 +56,14 @@ export function normalizeModel(raw, { baseUrl } = {}) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
   const arch = raw.architecture ?? {};
   const pricing = raw.pricing ?? {};
-  const supportedParameters = stringList(raw.supported_parameters);
+  // Groq: modalities at the top level, sampling parameters and features
+  // ("tools", "reasoning"…) in two lists. Reasoning is not mapped: Groq
+  // lists no efforts and expects reasoning_effort, not reasoning.effort.
+  const inputModalities = arch.input_modalities ?? raw.input_modalities;
+  const outputModalities = arch.output_modalities ?? raw.output_modalities;
+  const supportedParameters = Array.isArray(raw.supported_parameters)
+    ? stringList(raw.supported_parameters)
+    : [...stringList(raw.supported_sampling_parameters), ...stringList(raw.supported_features).filter((f) => f === 'tools')];
   const prices = {
     input: pricePerMillion(pricing.prompt),
     output: pricePerMillion(pricing.completion),
@@ -55,14 +74,14 @@ export function normalizeModel(raw, { baseUrl } = {}) {
     id: raw.id,
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : raw.id,
     description: typeof raw.description === 'string' ? raw.description : '',
-    inputModalities: stringList(arch.input_modalities),
-    // No architecture information: assume a text model.
-    outputModalities: Array.isArray(arch.output_modalities) ? stringList(arch.output_modalities) : ['text'],
+    inputModalities: stringList(inputModalities),
+    // No modality information: assume a text model.
+    outputModalities: Array.isArray(outputModalities) ? stringList(outputModalities) : ['text'],
     tools: supportedParameters.includes('tools'),
     pricing: prices,
     variablePricing: [pricing.prompt, pricing.completion].some((v) => v !== undefined && Number(v) < 0),
-    contextLength: positiveInt(raw.context_length) ?? positiveInt(raw.top_provider?.context_length),
-    maxCompletionTokens: positiveInt(raw.top_provider?.max_completion_tokens),
+    contextLength: positiveInt(raw.context_length) ?? positiveInt(raw.top_provider?.context_length) ?? positiveInt(raw.context_window),
+    maxCompletionTokens: positiveInt(raw.top_provider?.max_completion_tokens) ?? positiveInt(raw.max_completion_tokens),
     supportedParameters,
     defaultParameters: raw.default_parameters && typeof raw.default_parameters === 'object' ? raw.default_parameters : {},
     reasoning: raw.reasoning && typeof raw.reasoning === 'object' ? raw.reasoning : null,
