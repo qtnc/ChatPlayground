@@ -2,6 +2,13 @@
   "name": "chatplayground",
   "version": "0.1.0",
   "description": "Small accessible web chat application for OpenAI-compatible Chat Completions endpoints",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://github.com/qtnc/ChatPlayground",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qtnc/ChatPlayground.git"
+  },
+  "bugs": "https://github.com/qtnc/ChatPlayground/issues",
   "private": true,
   "type": "module",
   "main": "server/index.js",

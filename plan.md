@@ -34,9 +34,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 
 ## Current status
 
-- **Current step: Step 17 — Provider compatibility and packaging** `[~]`:
-  compatibility part done (options, Groq test, mock `#strict`/`#nocost`);
-  packaging part (README, LICENSE) to do. (Step 16 skipped, see its section.)
+- **All planned steps done** (Step 16 skipped, see its section). Next:
+  nothing scheduled; see "Later / optional", or user reports.
+- Step 17 done: provider compatibility options (Groq tested), README,
+  LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
@@ -723,6 +724,17 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   non-standard properties, also `--strict`) and `#nocost`; `.gitignore`
   `data-*/`. One flaky run of "first message creates the conversation…"
   (chat.test.js, timing), passed on 4 reruns. Next: README + LICENSE.
+- 2026-11-28 — Step 17, README: written in English (features,
+  accessibility, install, mock, options table, compatibility incl. the
+  tested Groq settings, development). Verified on a fresh clone in a
+  temporary folder: `npm install`, mock + `start:mock` serve the page
+  (HTTP 200, 8 models), `npm start` without config.json gives the
+  "copy config.example.json" message, `npm test` 136/136.
+- 2026-11-28 — Step 17 done: LICENSE = AGPL-3.0-or-later (user choice
+  after comparing MIT / GPL / AGPL for a hosted paid derivative), text
+  downloaded from gnu.org; copyright "QuentinC" (git user name);
+  package.json `license`, `homepage`, `repository`, `bugs`; README uses
+  the GitHub URL https://github.com/qtnc/ChatPlayground.
 
 ---
 
@@ -1172,12 +1184,12 @@ Groq results (2026-11-28, `openai/gpt-oss-120b`, 3 chat requests + 1
   configuration `app-groq` (port 3002, data in `data-groq/`).
 
 Packaging (second part):
-- [ ] `README.md`: purpose, install, config, mock, accessibility notes,
+- [x] `README.md`: purpose, install, config, mock, accessibility notes,
       and a "Compatibility" section: tested (OpenRouter), expected to work
       with reduced features (other OpenAI-compatible endpoints: what is
       missing), settings to use per provider (options above), out of scope
       (native Anthropic / Gemini APIs, Azure OpenAI).
-- [ ] `LICENSE`.
+- [x] `LICENSE`: AGPL-3.0-or-later (user choice), official text from gnu.org.
 
 **Done when**: the options are tested (unit tests), and a fresh clone can
 be installed and started by following the README.
