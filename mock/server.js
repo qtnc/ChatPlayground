@@ -21,6 +21,7 @@
 //   #nousage      no usage object
 //   #empty        empty content
 //   #length       finish_reason "length"
+//   #buttons      answer ending with a suggested replies block (```buttons)
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -79,6 +80,16 @@ A short paragraph. **Bold**, _italic_, and a bare URL: https://openrouter.ai
 `,
 ];
 
+const BUTTONS_BLOCK = [
+  '```buttons',
+  'Yes',
+  'No, thanks',
+  'More details | Please explain this in more detail.',
+  'Code example | Show me a short code example.',
+  '```',
+  '',
+].join(String.fromCharCode(10));
+
 function longAnswer(turn) {
   const sections = [];
   for (let i = 1; i <= 6; i++) {
@@ -117,6 +128,10 @@ export function createMockServer({ delay = 800, slow = 15000, verbose = false, l
     const prompt = textOf(userMessages.at(-1)?.content).replace(/#\w+/g, '').trim();
 
     let content = keywords.has('#long') ? longAnswer(turn) : ANSWERS[(turn - 1) % ANSWERS.length](turn, prompt);
+    if (keywords.has('#buttons')) content += `
+What next?
+
+${BUTTONS_BLOCK}`;
     if (keywords.has('#empty')) content = '';
 
     const wantsReasoning = keywords.has('#reasoning') || (body.reasoning && body.reasoning.effort !== 'none' && body.reasoning.enabled !== false);
@@ -191,7 +206,8 @@ export function createMockServer({ delay = 800, slow = 15000, verbose = false, l
     const keywords = new Set((textOf(lastUser?.content).match(/#\w+/g) || []).map((k) => k.toLowerCase()));
 
     const { messages, ...params } = body;
-    log(`[mock] chat: model=${body.model} messages=${messages.length} ` +
+    const system = messages.find((m) => m.role === 'system');
+    log(`[mock] chat: model=${body.model} messages=${messages.length}${system ? ` system=${JSON.stringify(textOf(system.content).slice(0, 40))}` : ''} ` +
       `params=${JSON.stringify(params)}${keywords.size ? ` keywords=${[...keywords].join(',')}` : ''}`);
     if (verbose) log(JSON.stringify(body, null, 2));
 

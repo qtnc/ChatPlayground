@@ -36,7 +36,10 @@
 //   error   {conversationId, removedIndex, text, messageCount, html}
 //   renamed {conversationId, title, documentTitle, optionsLabel}
 //   deleted {conversationId}
-// (renamed/deleted come from the HTTP routes POST /c/:id/rename|delete)
+//   settings {conversationId, settings, modelName, parametersSummary}
+//   systemPrompt {conversationId} (its system prompt changed: pages re-fetch
+//                the line near the prompt)
+// (renamed/deleted/settings/systemPrompt come from the HTTP routes)
 //
 // Errors: fail {error: invalid_json | unknown_type | invalid_request |
 //               internal_error}

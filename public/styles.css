@@ -253,3 +253,39 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 .model-item.is-current { border-left: 4px solid var(--link); padding-left: 0.5rem; }
 .model-current { font-weight: normal; color: var(--muted); }
 .model-details { margin: 0; padding-left: 1.25rem; font-size: 0.9rem; color: var(--muted); overflow-wrap: anywhere; }
+
+/* System prompts: line near the prompt, "modified" notice, dialog and pages. */
+.system-prompt-line { margin: 0.25rem 0 0; }
+.system-prompt-notice {
+  margin: 0.5rem 0; padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--link); background: var(--panel);
+}
+.system-prompt-notice p { margin: 0 0 0.5rem; }
+.choice-item { border-top: 1px solid var(--border); padding: 0.25rem 0; }
+.choice-item h2 { font-size: 1rem; margin: 0.5rem 0 0.25rem; }
+.choice-item.is-current { border-left: 4px solid var(--link); padding-left: 0.5rem; }
+.choice-select { font: inherit; font-weight: bold; text-align: left; }
+.item-current { font-weight: normal; color: var(--muted); }
+.system-prompt-content summary { cursor: pointer; }
+.system-prompt-text {
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem;
+  margin: 0.25rem 0; padding: 0.5rem; background: var(--panel); border-radius: 4px;
+}
+.system-prompt-actions { list-style: none; margin: 0.25rem 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.system-prompt-dialog h2 { font-size: 1.1rem; }
+.system-prompt-form .field { margin: 0 0 1rem; }
+.system-prompt-form label { display: block; font-weight: bold; }
+.system-prompt-form input[type="text"], .system-prompt-form textarea {
+  width: 100%; max-width: 40rem; padding: 0.4em; margin: 0.25rem 0;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px;
+}
+.system-prompt-form textarea { resize: vertical; min-height: 10em; }
+
+/* Suggested replies (```buttons blocks of assistant messages): buttons
+   with JavaScript, the plain code block without it. */
+.suggested-replies-label, .suggested-replies { display: none; }
+.js .suggested-replies-label { display: block; font-weight: bold; margin: 0.75rem 0 0.25rem; }
+.js .suggested-replies { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.js .suggested-replies-source { display: none; }
+.suggested-reply { text-align: left; }
+.suggested-reply-text { font-size: 0.9em; }

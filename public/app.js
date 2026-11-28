@@ -419,6 +419,8 @@
       if (modelLink) modelLink.href = `/c/${conversationId}/model?return=${encodeURIComponent(url)}`;
       const parametersLink = document.getElementById('parameters-link');
       if (parametersLink) parametersLink.href = `/c/${conversationId}/parameters?return=${encodeURIComponent(url)}`;
+      const systemPromptLink = document.getElementById('system-prompt-link');
+      if (systemPromptLink) systemPromptLink.href = `/c/${conversationId}/system-prompt?return=${encodeURIComponent(url)}`;
       // Language links come back to the new URL.
       for (const link of document.querySelectorAll('.language-menu a')) {
         const target = new URL(link.href);
@@ -449,12 +451,16 @@
       while (listPerPage > 0 && list.children.length > listPerPage) list.lastElementChild.remove();
     }
 
-    async function submit() {
+    /**
+     * Send the prompt text, or `override` (a suggested reply; a draft in the
+     * prompt is then left untouched).
+     */
+    async function submit(override) {
       if (sending || waiting) {
         announce(t('busy'));
         return;
       }
-      const text = prompt.value;
+      const text = typeof override === 'string' ? override : prompt.value;
       if (!text.trim()) {
         announce(t('emptyMessage'));
         return;
@@ -491,6 +497,12 @@
         event.preventDefault();
         submit();
       }
+    });
+    // Suggested replies (buttons in assistant messages) send their text.
+    messagesEl.addEventListener('click', (event) => {
+      const button = event.target.closest?.('button.suggested-reply');
+      if (!button || !messagesEl.contains(button)) return;
+      submit(button.dataset.send ?? '');
     });
     stopButton.addEventListener('click', async () => {
       if (!conversationId) return;
@@ -1082,6 +1094,192 @@
     });
   }
 
+  // ---- System prompts: the "System prompt: …" link opens a modal dialog
+  // showing server-rendered fragments of the system prompt pages: the choice
+  // list, then, inside the same dialog, the create / edit form or the delete
+  // confirmation (their Cancel button goes back to the list). Results and
+  // failures go to the dialog's status element. The line near the prompt
+  // (#system-prompt-area, with the "modified" notice) is re-fetched from the
+  // server after a change, here or in another tab (`systemPrompt` push).
+
+  async function fetchFragment(href, fragment) {
+    const url = new URL(href, location.href);
+    url.searchParams.set('fragment', fragment);
+    const response = await fetch(url, { headers: { Accept: 'text/html' } });
+    if (!response.ok) throw new Error(String(response.status));
+    return response.text();
+  }
+
+  function setupSystemPrompts(main, connection) {
+    const dialog = document.getElementById('system-prompt-dialog');
+    const status = document.getElementById('system-prompt-status');
+    const content = document.getElementById('system-prompt-dialog-content');
+    const areaLink = () => document.getElementById('system-prompt-link');
+    const conversationId = () => main?.getAttribute('data-conversation-id') || null;
+
+    /** Re-render the line near the prompt; the focus stays on it if it was there. */
+    async function refreshArea() {
+      const link = areaLink();
+      if (!link) return;
+      const markup = await fetchFragment(link.href, 'line');
+      const current = document.getElementById('system-prompt-area');
+      if (!current) return;
+      const hadFocus = current.contains(document.activeElement);
+      current.outerHTML = markup;
+      if (hadFocus) areaLink()?.focus();
+    }
+
+    // "Apply the new version" (a real form, also without the dialog).
+    document.addEventListener('submit', async (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || form.id !== 'system-prompt-notice') return;
+      event.preventDefault();
+      try {
+        await postJson(form.action);
+        await refreshArea();
+        announce(t('systemPromptApplied'));
+      } catch {
+        announce(t('systemPromptFailed'));
+      }
+    });
+
+    connection?.on('systemPrompt', (msg) => {
+      if (msg.conversationId === conversationId()) refreshArea().catch(() => {});
+    });
+
+    if (!dialog || typeof dialog.showModal !== 'function' || !status || !content) return;
+    let opener = null;
+    let listUrl = null;
+    let loadId = 0;
+    let busy = false;
+    let changed = false; // a prompt was created, edited or deleted
+
+    async function close() {
+      loadId++; // a fragment still loading is ignored
+      if (dialog.open) dialog.close();
+      const target = opener;
+      opener = null;
+      target?.focus();
+      if (changed) {
+        changed = false;
+        await refreshArea().catch(() => {});
+      }
+    }
+
+    /** Load a fragment into the dialog, then focus what focusFn returns. */
+    async function load(href, focusFn) {
+      const id = ++loadId;
+      try {
+        const markup = await fetchFragment(href, '1');
+        if (id !== loadId) return;
+        content.innerHTML = markup;
+        (focusFn() ?? content.querySelector('button, a, input, textarea'))?.focus();
+      } catch {
+        if (id === loadId) status.textContent = t('systemPromptLoadFailed');
+      }
+    }
+
+    const selectButton = (value) => [...content.querySelectorAll('button.choice-select')].find((b) => b.value === value) ?? null;
+    const currentButton = () => content.querySelector('.choice-item.is-current button.choice-select');
+
+    function showList(focusValue) {
+      return load(listUrl, () => (focusValue ? selectButton(focusValue) : null) ?? currentButton());
+    }
+
+    const firstField = () => content.querySelector('[aria-invalid="true"]') ?? content.querySelector('#sp-name');
+
+    function open(link) {
+      opener = link;
+      listUrl = link.href;
+      changed = false;
+      content.replaceChildren();
+      status.textContent = t('loading');
+      dialog.showModal();
+      showList(null).then(() => { if (status.textContent === t('loading')) status.textContent = ''; });
+    }
+
+    // Links inside the dialog: create / edit / delete open their form here.
+    let back = null; // value of the select button to focus when going back
+    content.addEventListener('click', (event) => {
+      if (event.target.closest?.('.dialog-back')) {
+        status.textContent = '';
+        showList(back);
+        return;
+      }
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('a.system-prompt-create, a.system-prompt-edit, a.system-prompt-delete');
+      if (!link) return;
+      event.preventDefault();
+      status.textContent = '';
+      back = link.closest('.choice-item')?.dataset.id ?? null;
+      const isDelete = link.classList.contains('system-prompt-delete');
+      // Delete: focus on Cancel (the safe choice); forms: the name field.
+      load(link.href, isDelete ? () => content.querySelector('.dialog-back') : firstField);
+    });
+
+    content.addEventListener('submit', async (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      event.preventDefault();
+      if (busy) return;
+      busy = true;
+      status.textContent = '';
+      try {
+        if (form.id === 'system-prompt-list-form') {
+          const value = event.submitter?.value;
+          if (!value) return;
+          const data = await postJson(form.action, { systemPrompt: value });
+          changed = true; // the line near the prompt is re-rendered
+          await close();
+          announce(data.name ? t('systemPromptSelected', { name: data.name }) : t('systemPromptNone'));
+          return;
+        }
+        if (form.id === 'system-prompt-form') {
+          const response = await fetch(form.action, {
+            method: 'POST',
+            headers: { Accept: 'application/json' },
+            body: new URLSearchParams(new FormData(form)),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (data.error === 'invalid' && typeof data.html === 'string') {
+            content.innerHTML = data.html;
+            firstField()?.focus();
+            return;
+          }
+          if (!response.ok || !data.ok) throw new Error(data.error || 'failed');
+          changed = true;
+          await showList(data.id);
+          status.textContent = t('systemPromptSaved', { name: data.name });
+          return;
+        }
+        if (form.id === 'system-prompt-delete-form') {
+          const data = await postJson(form.action);
+          changed = true;
+          await showList('none');
+          status.textContent = t('systemPromptDeleted', { name: data.name });
+        }
+      } catch {
+        status.textContent = t('systemPromptFailed');
+      } finally {
+        busy = false;
+      }
+    });
+
+    dialog.querySelector('.dialog-cancel')?.addEventListener('click', () => { close(); });
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close();
+    });
+
+    document.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('#system-prompt-link');
+      if (!link) return;
+      event.preventDefault();
+      open(link);
+    });
+  }
+
   setupSidebar();
   setupCopyButtons();
 
@@ -1096,6 +1294,7 @@
   setupConversationOptions(main, connection);
   if (main) setupModelChoice(main, connection);
   setupParameters();
+  setupSystemPrompts(main, connection);
   announceFlash();
 
   window.ChatPlayground = { t, announce, connection };

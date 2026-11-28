@@ -8,6 +8,7 @@ import { renderPagination, buildUrl } from './pagination.js';
 import { formatDate } from './messages.js';
 import { modelDialog } from './models.js';
 import { parametersDialog } from './parameters.js';
+import { systemPromptDialog } from './system-prompts.js';
 
 /**
  * Language menu, built like the conversation options: <details> whose
@@ -175,7 +176,8 @@ ${body}
 </main>
 ${sidebarHtml ? optionDialogs(req) : ''}
 ${hasPrompt ? html`${modelDialog(req)}
-${parametersDialog(req)}` : ''}
+${parametersDialog(req)}
+${systemPromptDialog(req)}` : ''}
 </div>
 </body>
 </html>

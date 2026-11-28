@@ -16,6 +16,9 @@
 //   getSystemPrompt(id)                      -> prompt | null
 //   saveSystemPrompt({id?, name, content})   -> saved prompt (new id if none)
 //   deleteSystemPrompt(id)                   -> true if it existed
+//   seedSystemPrompts([{name, content}])     write these prompts only if no
+//                                            system prompt was ever stored
+//                                            -> true if written
 //
 //   Misc
 //   getLastSettings() / saveLastSettings(settings)   settings for new conversations

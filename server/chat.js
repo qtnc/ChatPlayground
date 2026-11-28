@@ -9,12 +9,13 @@ import { renderMessageAt, renderError, displayOptions } from './views/messages.j
 import { LlmError } from './llm.js';
 import { layoutTitle, conversationOptionsLabel } from './views/layout.js';
 import { effectiveSettings } from './parameters.js';
+import { snapshotOf } from './system-prompts.js';
 
 export const MAX_MESSAGE_LENGTH = 200_000;
 export const MAX_TITLE_LENGTH = 200;
 
 export class ChatError extends Error {
-  /** code: invalid_request | not_found | busy | too_long | empty_title */
+  /** code: invalid_request | not_found | busy | too_long | empty_title | unknown_prompt */
   constructor(code, message = code) {
     super(message);
     this.name = 'ChatError';
@@ -95,14 +96,15 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       const now = new Date().toISOString();
       let conversation;
       if (created) {
-        const last = await storage.getLastSettings();
+        // The last used system prompt is copied in (none if it was deleted).
+        const { systemPromptId = null, ...last } = (await storage.getLastSettings()) ?? {};
         conversation = {
           id,
           title: makeTitle(text, config.titleWords),
           createdAt: now,
           updatedAt: now,
-          settings: { ...defaultSettings(config), ...(last ?? {}) },
-          systemPrompt: null,
+          settings: { ...defaultSettings(config), ...last },
+          systemPrompt: systemPromptId ? snapshotOf(await storage.getSystemPrompt(systemPromptId)) : null,
           messages: [],
         };
         if (!conversation.settings.model) conversation.settings.model = config.defaultModel;
@@ -304,10 +306,65 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       if (!conversation) throw new ChatError('not_found');
       conversation.settings = { ...defaultSettings(config), ...(conversation.settings ?? {}), ...patch };
       await storage.saveConversation(conversation);
-      await storage.saveLastSettings(conversation.settings);
+      await storage.saveLastSettings(lastSettingsOf(conversation));
       const settings = conversation.settings;
       notify(conversationId, (ctx) => ({ type: 'settings', conversationId, settings, ...(typeof extra === 'function' ? extra(ctx, settings) : extra) }));
       return conversation.settings;
+    });
+  }
+
+  /** Last used settings: the conversation settings + its system prompt id. */
+  function lastSettingsOf(conversation) {
+    return { ...conversation.settings, systemPromptId: conversation.systemPrompt?.id ?? null };
+  }
+
+  /**
+   * Choose the system prompt of a conversation (a copy is stored in it), or
+   * of the next new conversation when conversationId is null; promptId null
+   * means none. It also becomes the last used one. Effective from the next
+   * request. Subscribers get `systemPrompt {conversationId}`.
+   * @returns {Promise<object|null>} the snapshot (null for none)
+   * @throws {ChatError} invalid_request | not_found | unknown_prompt
+   */
+  async function setSystemPrompt(conversationId, promptId) {
+    if (conversationId !== null && typeof conversationId !== 'string') throw new ChatError('invalid_request');
+    if (promptId !== null && typeof promptId !== 'string') throw new ChatError('invalid_request');
+    const prompt = promptId === null ? null : await storage.getSystemPrompt(promptId);
+    if (promptId !== null && !prompt) throw new ChatError('unknown_prompt');
+    if (conversationId === null) {
+      const settings = { ...defaultSettings(config), ...((await storage.getLastSettings()) ?? {}), systemPromptId: promptId };
+      await storage.saveLastSettings(settings);
+      return snapshotOf(prompt);
+    }
+    return withLock(conversationId, async () => {
+      const conversation = await storage.getConversation(conversationId);
+      if (!conversation) throw new ChatError('not_found');
+      conversation.systemPrompt = snapshotOf(prompt);
+      await storage.saveConversation(conversation);
+      await storage.saveLastSettings(lastSettingsOf(conversation));
+      notify(conversationId, () => ({ type: 'systemPrompt', conversationId }));
+      return conversation.systemPrompt;
+    });
+  }
+
+  /**
+   * Replace the copy of a conversation's system prompt with the current
+   * version of its original. Subscribers get `systemPrompt {conversationId}`.
+   * @returns {Promise<object>} the new snapshot
+   * @throws {ChatError} invalid_request | not_found | unknown_prompt (no
+   *   prompt, or its original was deleted)
+   */
+  async function applySystemPromptUpdate(conversationId) {
+    if (typeof conversationId !== 'string') throw new ChatError('invalid_request');
+    return withLock(conversationId, async () => {
+      const conversation = await storage.getConversation(conversationId);
+      if (!conversation) throw new ChatError('not_found');
+      const original = conversation.systemPrompt?.id ? await storage.getSystemPrompt(conversation.systemPrompt.id) : null;
+      if (!original) throw new ChatError('unknown_prompt');
+      conversation.systemPrompt = snapshotOf(original);
+      await storage.saveConversation(conversation);
+      notify(conversationId, () => ({ type: 'systemPrompt', conversationId }));
+      return conversation.systemPrompt;
     });
   }
 
@@ -327,5 +384,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     ]);
   }
 
-  return { send, stop, rename, remove, updateSettings, newConversationSettings, messagesFrom, loadForDisplay, shutdown };
+  return {
+    send, stop, rename, remove, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
+  };
 }

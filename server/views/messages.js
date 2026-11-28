@@ -7,7 +7,8 @@
 //   <div class="message message-<role>" id="message-N">
 //     <h2>N. Your message | Assistant, date</h2>  (omitted in a continued group)
 //     [assistant] <details class="reasoning"> (reasoning, collapsed)
-//     <div class="message-content markdown"> (user messages: line breaks kept)
+//     <div class="message-content markdown"> (user messages: line breaks kept;
+//       assistant messages: ```buttons blocks become suggested replies)
 //     <details class="message-details"> "Details of message N": copy button
 //       (shown by app.js), [assistant] model, system prompt, and a list:
 //       tokens, cost, duration
@@ -165,6 +166,15 @@ export function messageHeading(ctx, message, index) {
     : ctx.t('message.headingNoDate', { n: index + 1, role });
 }
 
+/** Suggested replies (```buttons blocks) of an assistant message: see markdown.js. */
+function repliesOptions(ctx, index) {
+  return {
+    idPrefix: `message-${index}-replies`,
+    groupLabel: ctx.t('message.suggestedReplies'),
+    sendsText: (text) => ctx.t('message.replySends', { text }),
+  };
+}
+
 /**
  * One message.
  * @param {object} ctx {t, locale, formatLocale}
@@ -194,7 +204,7 @@ ${heading}${reasoning ? html`<details class="reasoning">
 <summary>${ctx.t('message.reasoning')}</summary>
 <div class="reasoning-content markdown">${raw(renderMarkdown(reasoning))}</div>
 </details>
-` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user' }))}</div>
+` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null }))}</div>
 <details class="message-details">
 <summary>${ctx.t('message.details', { n: index + 1 })}</summary>
 ${continuedDate}<p class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button></p>

@@ -34,8 +34,8 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 14 — System prompts.**
-- Steps 1–13 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 15 — Totals and context.**
+- Steps 1–14 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
@@ -43,8 +43,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
   sending / answer / stop / errors / catch-up, Markdown rendering, message
   dates, stats and reasoning, message and conversation pagination,
   conversation rename / delete, models list and model choice, generation
-  parameters (temperature, max tokens, reasoning effort), tests
-  (111 passing).
+  parameters (temperature, max tokens, reasoning effort), system prompts
+  (choice, CRUD, snapshot + "modified" notice, example prompt) and
+  suggested-reply buttons, tests (121 passing).
 
 ## Progress log
 
@@ -610,6 +611,64 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     link; mock log: `temperature 0.5, max_tokens 1000, reasoning
     {effort: high}`; switching to GPT-6.2 Astra Pro removes temperature
     from the summary and the form.
+- 2026-11-28 — Step 14 done. No real request used (mock only).
+  - `server/system-prompts.js`: `parseSystemPromptForm()` (name required,
+    100 chars max, unique case-insensitively; content required, 100 000
+    chars max; CRLF → LF), `snapshotOf()` ({id, name, content,
+    updatedAt}), `isModified(snapshot, original)` (original updated later
+    with a different name or content; a deleted original is not
+    "modified", the copy is kept), `EXAMPLE_SYSTEM_PROMPTS` ("Suggested
+    replies (example)", explains the ```buttons syntax to the model).
+  - Storage: `seedSystemPrompts(list)` writes the examples only when
+    `system-prompts.json` does not exist (called by index.js at startup;
+    deleting every prompt does not bring them back).
+  - Chat: `setSystemPrompt(conversationId|null, promptId|null)` and
+    `applySystemPromptUpdate(conversationId)` (ChatError
+    `unknown_prompt`); both push `systemPrompt {conversationId}` and
+    pages re-fetch the line. Last settings now hold `systemPromptId`
+    (the prompt in effect): a new conversation copies that prompt (none if
+    it was deleted); conversation `settings` never contain it.
+  - Views `server/views/system-prompts.js`: `systemPromptArea()` (link
+    `#system-prompt-link` "System prompt: name|none" + notice form
+    `#system-prompt-notice` "Apply the new version"), `systemPromptList()`
+    (link "Create a system prompt", then one H2 per choice with a select
+    button: "No system prompt" first, each prompt with a collapsed
+    "Content of «name»" and links Edit / Delete whose accessible name
+    includes the prompt name), `systemPromptForm()` and
+    `systemPromptDeleteForm()` (H2 in the dialog with a "back to the
+    list" Cancel button, H1 on their own page), `systemPromptDialog()`.
+  - Deviation: the lines near the prompt (model, parameters, system
+    prompt) moved out of `#prompt-form` into `#prompt-options` (the
+    notice is a form; forms cannot be nested).
+  - Routes: `GET/POST /system-prompt` and `/c/:id/system-prompt`
+    (`?fragment=1` list, `?fragment=line` the line), `POST
+    /c/:id/system-prompt/apply`, `GET/POST /system-prompts/new`,
+    `/system-prompts/:pid/edit`, `/system-prompts/:pid/delete` (pages,
+    `?fragment=1`, 303 to `return` or JSON).
+  - `app.js` `setupSystemPrompts()`: the dialog shows the list (focus
+    on the current choice), create / edit / delete forms load into the same
+    dialog (focus on the name field, or on Cancel for delete; invalid →
+    focus on the first invalid field; Cancel → back to the list, focus on
+    that prompt); results in the dialog status (`role="status"`).
+    Choosing closes the dialog, announces "System prompt: X"; after any
+    change the line is re-fetched and the focus kept on the link.
+  - Suggested replies: markdown-it fence rule (`renderMarkdown(text,
+    {replies})`, assistant messages only): visible label "Suggested
+    replies" + `role="group"` (aria-labelledby) of buttons; with "Label |
+    text" the button reads "Label – sends «text»". The code block is
+    rendered next to it; CSS shows the buttons only with the `js` class.
+    A click sends `data-send` through `submit(override)` (same busy
+    rules; a draft in the textarea is kept). Mock: `#buttons` keyword;
+    its log line shows the start of the system message.
+  - Tests: `test/system-prompts.test.js` (10 tests).
+  - Checked in the browser pane with the mock (French UI): create in the
+    dialog, select (focus back on the link, announcement), first message
+    sent with `system="Talk like a pirate."`, `#buttons` answer with 4
+    buttons, "More details" sent its text and the answer got the focus;
+    edit → notice after closing → apply (notice gone, focus on the link);
+    duplicate name error (focus on the field, error in its description);
+    delete (focus on Cancel first, then "No system prompt"); the
+    conversation kept its copy.
 
 ---
 
@@ -967,11 +1026,11 @@ selection is stored in the conversation settings.
 upstream (checked in the mock's log) and persist per conversation.
 
 ### Step 14 — System prompts
-- [ ] `<dialog>`: list of system prompts, select one or "none".
-- [ ] Create / edit / delete (name + content), stored in `system-prompts.json`.
-- [ ] Snapshot in the conversation; "modified" notice + "apply new version"
+- [x] `<dialog>`: list of system prompts, select one or "none".
+- [x] Create / edit / delete (name + content), stored in `system-prompts.json`.
+- [x] Snapshot in the conversation; "modified" notice + "apply new version"
       button; choosing another prompt applies from the next turn.
-- [ ] Suggested-reply buttons (user request, after step 10): in assistant
+- [x] Suggested-reply buttons (user request, after step 10): in assistant
       messages only, a fenced block ```` ```buttons ```` with one button per
       line; `Label | message to send` when the sent text differs (the sent
       text is then part of the button's accessible name, so a label never

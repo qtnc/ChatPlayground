@@ -256,7 +256,7 @@ test('saving: stored per conversation and as last settings, pushed, errors retur
   assert.equal(r.data.summary, 'température 0,4, tokens max 512, raisonnement faible');
   const stored = (await storage.getConversation(c.id)).settings;
   assert.deepEqual(stored, { model: '~deepseek/deepseek-pro-latest', temperature: 0.4, maxTokens: 512, reasoningEffort: 'low' });
-  assert.deepEqual(await storage.getLastSettings(), stored);
+  assert.deepEqual(await storage.getLastSettings(), { ...stored, systemPromptId: null }, 'with the system prompt in effect');
   const msg = await pushed;
   assert.equal(msg.parametersSummary, 'temperature 0.4, max tokens 512, reasoning low', 'pushed in the socket language');
   ws.close();

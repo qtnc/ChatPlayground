@@ -197,6 +197,21 @@ export class JsonFileStorage {
     return { ...saved };
   }
 
+  async seedSystemPrompts(prompts) {
+    const file = this.systemPromptsFile;
+    let seeded = false;
+    await this.serialise(`${file}#rmw`, async () => {
+      if ((await readJson(file)) !== undefined) return;
+      const now = new Date().toISOString();
+      const list = prompts
+        .filter((p) => typeof p?.name === 'string' && p.name.trim() && typeof p.content === 'string')
+        .map((p) => ({ id: randomUUID(), name: p.name.trim(), content: p.content, createdAt: now, updatedAt: now }));
+      await this.writeJson(file, list);
+      seeded = true;
+    });
+    return seeded;
+  }
+
   async deleteSystemPrompt(id) {
     const file = this.systemPromptsFile;
     let existed = false;

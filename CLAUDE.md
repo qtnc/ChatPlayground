@@ -184,3 +184,17 @@ decisions here, propose a commit).
 - Numbers and costs use `numberLocale(ctx)`: config `numberLocale` when set
   (the OS regional settings are not readable from a page), else the
   browser's format locale.
+- System prompts: link "System prompt: name" near the prompt opens a
+  modal dialog (choice list, then create / edit / delete forms loaded into
+  the same dialog; pages without JavaScript). Last settings hold
+  `systemPromptId`: a new conversation copies the last used prompt.
+  Names are unique (case-insensitive). A deleted original leaves the
+  copies untouched (no notice). Example prompts are seeded only when
+  `system-prompts.json` does not exist yet.
+- Lines near the prompt (model, parameters, system prompt) sit in
+  `#prompt-options`, outside `#prompt-form` (they may hold forms).
+- Suggested replies: ```buttons fenced blocks in assistant messages
+  become a labelled group of buttons (code block kept for pages without
+  JavaScript, CSS switch on the `js` class); "Label | text" buttons
+  include the sent text in their visible name. Clicking sends like the
+  send button.

@@ -10,6 +10,7 @@ import { JobManager } from './jobs.js';
 import { createLlmClient } from './llm.js';
 import { createChat } from './chat.js';
 import { createModels } from './models.js';
+import { EXAMPLE_SYSTEM_PROMPTS } from './system-prompts.js';
 
 async function main() {
   // --config <file> selects another configuration file (e.g. config.mock.json).
@@ -29,6 +30,8 @@ async function main() {
   const storage = createStorage(config);
   try {
     await storage.init();
+    // First start: example system prompts (e.g. suggested replies).
+    if (await storage.seedSystemPrompts(EXAMPLE_SYSTEM_PROMPTS)) console.log('Example system prompts created');
   } catch (err) {
     console.error(`Cannot initialise storage in ${config.dataDir}: ${err.message}`);
     process.exit(1);

@@ -13,6 +13,10 @@ import { modelLine, modelList, modelPageBody } from './views/models.js';
 import { parametersLine, parametersForm, parametersPageBody, parametersSummary } from './views/parameters.js';
 import { parseParametersForm } from './parameters.js';
 import { html } from './views/html.js';
+import {
+  systemPromptArea, systemPromptList, systemPromptPageBody, systemPromptForm, systemPromptDeleteForm,
+} from './views/system-prompts.js';
+import { isModified, parseSystemPromptForm } from './system-prompts.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
@@ -72,11 +76,44 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
    * Lines near the prompt: link naming the current model (opens the model
    * choice), then link naming the generation parameters in effect.
    */
-  function promptLinesFor(req, conversationId, settings) {
+  async function promptLinesFor(req, conversationId, settings) {
     const modelId = settings?.model ?? config.defaultModel;
     const base = conversationId ? `/c/${conversationId}` : '';
+    const target = await systemPromptTarget(req, conversationId);
     return html`${modelLine(req, { modelName: models.nameOf(modelId), href: buildUrl(`${base}/model`, { return: req.originalUrl }) })}
-${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(modelId)), href: buildUrl(`${base}/parameters`, { return: req.originalUrl }) })}`;
+${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(modelId)), href: buildUrl(`${base}/parameters`, { return: req.originalUrl }) })}
+${await systemPromptAreaFor(req, target, req.originalUrl)}`;
+  }
+
+  /**
+   * What a system prompt choice applies to: a conversation (its copy), or
+   * the next new conversation (conversationId null: last used prompt).
+   * @returns {Promise<{conversationId, conversation, currentId, currentName, base}|null>}
+   *   null if the conversation does not exist
+   */
+  async function systemPromptTarget(req, conversationId) {
+    if (conversationId === null) {
+      const settings = await newConversationSettings();
+      const prompt = settings.systemPromptId ? await storage.getSystemPrompt(settings.systemPromptId) : null;
+      return { conversationId: null, conversation: null, currentId: prompt?.id ?? null, currentName: prompt?.name ?? null, base: '' };
+    }
+    const conversation = isValidId(conversationId) ? await storage.getConversation(conversationId) : null;
+    if (!conversation) return null;
+    const snapshot = conversation.systemPrompt ?? null;
+    return { conversationId: conversation.id, conversation, currentId: snapshot?.id ?? null, currentName: snapshot?.name ?? null, base: `/c/${conversation.id}` };
+  }
+
+  /** Line "System prompt: name" (+ notice when the original was edited). */
+  async function systemPromptAreaFor(req, target, returnUrl) {
+    const snapshot = target.conversation?.systemPrompt ?? null;
+    const original = snapshot?.id ? await storage.getSystemPrompt(snapshot.id) : null;
+    return systemPromptArea(req, {
+      name: target.currentName,
+      href: buildUrl(`${target.base}/system-prompt`, { return: returnUrl }),
+      modified: isModified(snapshot, original),
+      applyAction: `${target.base}/system-prompt/apply`,
+      returnUrl,
+    });
   }
 
   async function newConversationSettings() {
@@ -89,7 +126,7 @@ ${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(mo
 
   router.get('/', async (req, res) => {
     const title = req.t('conversation.new');
-    const model = promptLinesFor(req, null, await newConversationSettings());
+    const model = await promptLinesFor(req, null, await newConversationSettings());
     send(req, res, 200, {
       title, body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model }), sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
     });
@@ -117,7 +154,7 @@ ${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(mo
       display,
       pending: jobs?.isPending(conversation.id) ?? false,
       promptText: loaded.removedText ?? '',
-      modelLine: promptLinesFor(req, conversation.id, conversation.settings),
+      modelLine: await promptLinesFor(req, conversation.id, conversation.settings),
     });
     send(req, res, 200, {
       title, body, sidebar: side.html, hasPrompt: true, conversationId: conversation.id,
@@ -334,6 +371,135 @@ ${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(mo
   router.get('/c/:id/parameters', parametersPage);
   router.post('/parameters', form, saveParameters);
   router.post('/c/:id/parameters', form, saveParameters);
+
+  // ---- System prompts. GET /c/:id/system-prompt (or /system-prompt for
+  // the next new conversation) is the choice page without JavaScript; with
+  // ?fragment=1 it returns only the list (loaded into the dialog by app.js),
+  // with ?fragment=line the line near the prompt (+ "modified" notice). POST
+  // chooses ("none" or a prompt id): 303 to "return", or JSON {ok, name}.
+  // POST /c/:id/system-prompt/apply copies the new version of the original.
+  // Create / edit / delete: /system-prompts/new, /system-prompts/:pid/edit,
+  // /system-prompts/:pid/delete, pages (?fragment=1: the form only) whose
+  // forms redirect to "return" (the choice page) or answer JSON: {ok, id,
+  // name} / {error: "invalid", fields, html (the form with its errors)}.
+
+  async function systemPromptChoicePage(req, res) {
+    const target = await systemPromptTarget(req, req.params.id ?? null);
+    if (!target) return sendNotFound(req, res, 'conversation');
+    const returnUrl = safeReturnUrl(req.query.return);
+    const path = `${target.base}/system-prompt`;
+    if (req.query.fragment === 'line') {
+      res.set('Cache-Control', 'no-store');
+      return res.type('html').send(String(await systemPromptAreaFor(req, target, returnUrl)));
+    }
+    const options = {
+      prompts: await storage.listSystemPrompts(), currentId: target.currentId, action: path, returnUrl,
+      listUrl: buildUrl(path, { return: returnUrl }),
+    };
+    if (req.query.fragment === '1') {
+      res.set('Cache-Control', 'no-store');
+      return res.type('html').send(String(systemPromptList(req, options)));
+    }
+    send(req, res, 200, {
+      title: req.t('systemPrompt.title'),
+      body: systemPromptPageBody(req, { ...options, currentName: target.currentName }),
+      sidebar: (await sidebarFor(req, undefined)).html,
+    });
+  }
+
+  /** Reply after a choice or an update; errors as JSON or a 404 page. */
+  async function systemPromptChange(req, res, next, change) {
+    if (!chat) return next();
+    const json = wantsJson(req);
+    let snapshot;
+    try {
+      snapshot = await change();
+    } catch (err) {
+      if (!(err instanceof ChatError)) throw err;
+      if (json) return res.status(err.code === 'not_found' ? 404 : 400).json({ error: err.code });
+      if (err.code === 'not_found') return sendNotFound(req, res, 'conversation');
+      return res.redirect(303, safeReturnUrl(req.body?.return));
+    }
+    if (!json) return res.redirect(303, safeReturnUrl(req.body?.return));
+    res.json({ ok: true, id: snapshot?.id ?? null, name: snapshot?.name ?? null });
+  }
+
+  function chooseSystemPrompt(req, res, next) {
+    const value = req.body?.systemPrompt;
+    const promptId = value === 'none' ? null : typeof value === 'string' ? value : undefined;
+    return systemPromptChange(req, res, next, () => {
+      if (promptId === undefined) throw new ChatError('invalid_request');
+      return chat.setSystemPrompt(req.params.id ?? null, promptId);
+    });
+  }
+
+  router.get('/system-prompt', systemPromptChoicePage);
+  router.get('/c/:id/system-prompt', systemPromptChoicePage);
+  router.post('/system-prompt', form, chooseSystemPrompt);
+  router.post('/c/:id/system-prompt', form, chooseSystemPrompt);
+  router.post('/c/:id/system-prompt/apply', form, (req, res, next) => systemPromptChange(req, res, next, () => chat.applySystemPromptUpdate(req.params.id)));
+
+  async function findSystemPrompt(pid) {
+    return isValidId(pid) ? storage.getSystemPrompt(pid) : null;
+  }
+
+  async function sendSystemPromptPage(req, res, status, body) {
+    send(req, res, status, { title: req.t('systemPrompt.title'), body, sidebar: (await sidebarFor(req, undefined)).html });
+  }
+
+  async function systemPromptFormPage(req, res) {
+    const prompt = req.params.pid === undefined ? null : await findSystemPrompt(req.params.pid);
+    if (req.params.pid !== undefined && !prompt) return sendNotFound(req, res, 'page');
+    const options = { prompt, action: req.path, returnUrl: safeReturnUrl(req.query.return) };
+    if (req.query.fragment === '1') {
+      res.set('Cache-Control', 'no-store');
+      return res.type('html').send(String(systemPromptForm(req, { ...options, dialog: true })));
+    }
+    await sendSystemPromptPage(req, res, 200, systemPromptForm(req, options));
+  }
+
+  async function saveSystemPromptForm(req, res) {
+    const json = wantsJson(req);
+    const id = req.params.pid ?? null;
+    const prompt = id === null ? null : await findSystemPrompt(id);
+    if (id !== null && !prompt) return json ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'page');
+    const returnUrl = safeReturnUrl(req.body?.return);
+    const { value, errors, values } = parseSystemPromptForm(req.body, await storage.listSystemPrompts(), id);
+    if (Object.keys(errors).length) {
+      const options = { prompt, values, errors, action: req.path, returnUrl };
+      if (json) return res.status(400).json({ error: 'invalid', fields: Object.keys(errors), html: String(systemPromptForm(req, { ...options, dialog: true })) });
+      return sendSystemPromptPage(req, res, 400, systemPromptForm(req, options));
+    }
+    const saved = await storage.saveSystemPrompt({ id, ...value });
+    if (!json) return res.redirect(303, returnUrl);
+    res.json({ ok: true, id: saved.id, name: saved.name });
+  }
+
+  router.get('/system-prompts/new', systemPromptFormPage);
+  router.get('/system-prompts/:pid/edit', systemPromptFormPage);
+  router.post('/system-prompts/new', form, saveSystemPromptForm);
+  router.post('/system-prompts/:pid/edit', form, saveSystemPromptForm);
+
+  router.get('/system-prompts/:pid/delete', async (req, res) => {
+    const prompt = await findSystemPrompt(req.params.pid);
+    if (!prompt) return sendNotFound(req, res, 'page');
+    const options = { prompt, action: req.path, returnUrl: safeReturnUrl(req.query.return) };
+    if (req.query.fragment === '1') {
+      res.set('Cache-Control', 'no-store');
+      return res.type('html').send(String(systemPromptDeleteForm(req, { ...options, dialog: true })));
+    }
+    await sendSystemPromptPage(req, res, 200, systemPromptDeleteForm(req, options));
+  });
+
+  // Conversations using a deleted prompt keep their copy.
+  router.post('/system-prompts/:pid/delete', form, async (req, res) => {
+    const json = wantsJson(req);
+    const prompt = await findSystemPrompt(req.params.pid);
+    if (!prompt) return json ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'page');
+    await storage.deleteSystemPrompt(prompt.id);
+    if (!json) return res.redirect(303, safeReturnUrl(req.body?.return));
+    res.json({ ok: true, id: prompt.id, name: prompt.name });
+  });
 
   router.get('/lang/:code', (req, res) => {
     const lang = req.params.code;
