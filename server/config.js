@@ -29,6 +29,9 @@ export const DEFAULTS = Object.freeze({
   sessionIdField: 'session_id',
   assistantMessages: 'raw',
   maxTokensField: 'max_tokens',
+  // File attachments: maximum size of one file (bytes), files per message.
+  maxAttachmentSize: 5 * 1024 * 1024,
+  maxAttachments: 10,
 });
 
 const ASSISTANT_MESSAGE_MODES = ['raw', 'standard'];
@@ -106,6 +109,8 @@ function validate(cfg) {
   if (!ASSISTANT_MESSAGE_MODES.includes(cfg.assistantMessages)) {
     throw new ConfigError(`"assistantMessages" must be one of: ${ASSISTANT_MESSAGE_MODES.join(', ')}.`);
   }
+  checkPositiveInt(cfg, 'maxAttachmentSize', 100 * 1024 * 1024);
+  checkPositiveInt(cfg, 'maxAttachments', 100);
   if (!MAX_TOKENS_FIELDS.includes(cfg.maxTokensField)) {
     throw new ConfigError(`"maxTokensField" must be one of: ${MAX_TOKENS_FIELDS.join(', ')}.`);
   }

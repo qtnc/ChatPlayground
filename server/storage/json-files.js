@@ -4,6 +4,9 @@
 // <dataDir>/system-prompts.json         array of system prompts
 // <dataDir>/last-settings.json          settings inherited by new conversations
 // <dataDir>/models-cache.json           raw /models response + fetch date
+// <dataDir>/attachments/pending/<id>.{json,data}   uploaded, not sent yet
+// <dataDir>/attachments/<conversation>/<id>.{json,data}  sent with a message
+//   (.json: {id, name, type, size, kind, createdAt}; .data: the file bytes)
 //
 // Writes are atomic (temporary file + rename) and serialised per file.
 // An in-memory index of conversations (id, title, dates) is rebuilt from the
@@ -57,12 +60,14 @@ export class JsonFileStorage {
   constructor(dataDir) {
     this.dataDir = dataDir;
     this.conversationsDir = path.join(dataDir, 'conversations');
+    this.attachmentsDir = path.join(dataDir, 'attachments');
     this.index = new Map(); // id -> summary
     this.queues = new Map(); // file -> promise chain (serialised writes)
   }
 
   async init() {
     await fs.mkdir(this.conversationsDir, { recursive: true });
+    await fs.mkdir(path.join(this.attachmentsDir, 'pending'), { recursive: true });
     this.index.clear();
     const files = (await fs.readdir(this.conversationsDir)).filter((f) => f.endsWith('.json'));
     for (const file of files) {
@@ -222,6 +227,126 @@ export class JsonFileStorage {
       if (existed) await this.writeJson(file, remaining);
     });
     return existed;
+  }
+
+  // ---- attachments ----
+
+  /** Directory of a conversation's attachments, or of pending ones (null). */
+  attachmentDir(conversationId) {
+    if (conversationId === null) return path.join(this.attachmentsDir, 'pending');
+    if (!isValidId(conversationId)) throw new StorageError(`Invalid conversation id: ${conversationId}`);
+    return path.join(this.attachmentsDir, conversationId);
+  }
+
+  attachmentFiles(conversationId, id) {
+    if (!isValidId(id)) throw new StorageError(`Invalid attachment id: ${id}`);
+    const base = path.join(this.attachmentDir(conversationId), id);
+    return { meta: `${base}.json`, data: `${base}.data` };
+  }
+
+  async saveAttachment({ name, type, kind, data }) {
+    if (typeof name !== 'string' || !name) throw new StorageError('Attachment name is required');
+    if (!Buffer.isBuffer(data)) throw new StorageError('Attachment data must be a Buffer');
+    const meta = { id: randomUUID(), name, type: String(type ?? ''), size: data.length, kind: String(kind ?? ''), createdAt: new Date().toISOString() };
+    const files = this.attachmentFiles(null, meta.id);
+    await fs.writeFile(files.data, data);
+    await this.writeJson(files.meta, meta);
+    return { ...meta };
+  }
+
+  async getAttachment(conversationId, id) {
+    if (!isValidId(id) || (conversationId !== null && !isValidId(conversationId))) return null;
+    return (await readJson(this.attachmentFiles(conversationId, id).meta)) ?? null;
+  }
+
+  async getAttachmentData(conversationId, id) {
+    if (!isValidId(id) || (conversationId !== null && !isValidId(conversationId))) return null;
+    try {
+      return await fs.readFile(this.attachmentFiles(conversationId, id).data);
+    } catch (err) {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    }
+  }
+
+  /** Move attachments (both files) from one directory to another. */
+  async moveAttachments(from, to, ids, { touch = false } = {}) {
+    const metas = [];
+    for (const id of ids) {
+      const meta = await this.getAttachment(from, id);
+      if (!meta) throw new StorageError(`Unknown attachment: ${id}`);
+      metas.push(meta);
+    }
+    await fs.mkdir(this.attachmentDir(to), { recursive: true });
+    for (const meta of metas) {
+      const src = this.attachmentFiles(from, meta.id);
+      const dst = this.attachmentFiles(to, meta.id);
+      await fs.rename(src.data, dst.data);
+      await fs.rename(src.meta, dst.meta);
+      if (touch) {
+        const now = new Date();
+        await fs.utimes(dst.data, now, now).catch(() => {});
+      }
+    }
+    return metas;
+  }
+
+  async claimAttachments(conversationId, ids) {
+    if (!isValidId(conversationId)) throw new StorageError(`Invalid conversation id: ${conversationId}`);
+    return this.moveAttachments(null, conversationId, ids);
+  }
+
+  async releaseAttachments(conversationId, ids) {
+    if (!isValidId(conversationId)) throw new StorageError(`Invalid conversation id: ${conversationId}`);
+    // Touched: the orphan clean-up counts from the release.
+    return this.moveAttachments(conversationId, null, ids, { touch: true });
+  }
+
+  async deletePendingAttachment(id) {
+    if (!isValidId(id)) return false;
+    const files = this.attachmentFiles(null, id);
+    await fs.rm(files.data, { force: true });
+    return this.removeFile(files.meta);
+  }
+
+  async copyAttachments(fromId, toId, ids) {
+    if (!isValidId(fromId) || !isValidId(toId)) throw new StorageError('Invalid conversation id');
+    if (!ids.length) return;
+    await fs.mkdir(this.attachmentDir(toId), { recursive: true });
+    for (const id of ids) {
+      const src = this.attachmentFiles(fromId, id);
+      const dst = this.attachmentFiles(toId, id);
+      try {
+        await fs.copyFile(src.data, dst.data);
+        await fs.copyFile(src.meta, dst.meta);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err; // a missing file stays missing
+      }
+    }
+  }
+
+  async deleteAttachments(conversationId) {
+    if (!isValidId(conversationId)) return;
+    await fs.rm(this.attachmentDir(conversationId), { recursive: true, force: true });
+  }
+
+  async cleanAttachments({ pendingMaxAgeMs = 24 * 3600 * 1000, now = Date.now() } = {}) {
+    let removed = 0;
+    const pending = this.attachmentDir(null);
+    for (const file of await fs.readdir(pending).catch(() => [])) {
+      const full = path.join(pending, file);
+      const stat = await fs.stat(full).catch(() => null);
+      if (stat && now - stat.mtimeMs > pendingMaxAgeMs) {
+        await fs.rm(full, { force: true });
+        if (file.endsWith('.data')) removed++;
+      }
+    }
+    for (const entry of await fs.readdir(this.attachmentsDir, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory() || !isValidId(entry.name) || this.index.has(entry.name)) continue;
+      await fs.rm(path.join(this.attachmentsDir, entry.name), { recursive: true, force: true });
+      removed++;
+    }
+    return removed;
   }
 
   // ---- misc ----

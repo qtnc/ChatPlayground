@@ -29,11 +29,18 @@ everyone.
   from one of your own messages puts its text back in the prompt field
   of the branch: the way to edit a message and resend it.
 - Code blocks show their language and a button copying the code.
+- File attachments (any kind, 5 MB per file by default): text files are
+  sent as text to every model; images, PDF and other documents, audio and
+  video as content parts, when the selected model accepts them (its input
+  modalities). Attached files are shown in the message (images as small
+  pictures) and can be downloaded. Note: the files of a conversation are
+  sent again with every following request, like the text, which costs
+  input tokens each time; a branch from an earlier message avoids them.
 - Suggested replies: a ```` ```buttons ```` block in an answer becomes a
   group of buttons.
 - Conversation totals: answers, tokens, cost, context usage.
 - Stop button; on stop or error, the unanswered message is put back in
-  the text field.
+  the text field, and its attached files in the list.
 - User interface in English and French.
 
 ## Accessibility
@@ -90,7 +97,10 @@ npm run start:mock
 Then open <http://127.0.0.1:3000/>. Data goes to `data-mock/`.
 
 Keywords in a message trigger test behaviours, for example `#slow`,
-`#timeout`, `#error429`, `#reasoning`, `#long`, `#buttons`, `#strict`.
+`#timeout`, `#error429`, `#reasoning`, `#long`, `#buttons`, `#strict`,
+`#attachments` (the answer lists the received content parts). Small
+sample files to attach are in `mock/fixtures/` (`sample.txt`, `.png`,
+`.pdf`, `.wav`).
 The full list is at the top of `mock/server.js`.
 
 ## Configuration
@@ -131,6 +141,8 @@ Options (all optional, defaults shown in `config.example.json`):
 | `sessionIdField` | Field carrying the conversation id for prompt caching (`session_id`); `null` to not send it. |
 | `assistantMessages` | `raw`: previous answers are re-sent as returned; `standard`: only role, content, name and tool calls. |
 | `maxTokensField` | `max_tokens` or `max_completion_tokens`. |
+| `maxAttachmentSize` | Maximum size of an attached file, in bytes (5242880 = 5 MB). |
+| `maxAttachments` | Maximum number of files attached to one message. |
 
 ## Compatibility
 
@@ -163,6 +175,11 @@ that depend on the provider:
   recent OpenAI models. When the provider's `/models` list has no names,
   prices or context lengths, they are not shown, costs are unknown and
   the context usage is not computed.
+- **Attachments** use OpenRouter's content parts (`image_url`, `file`,
+  `input_audio`, `video_url`). Images are widely supported; PDF, Word,
+  Excel, audio and video depend on the provider and model: a refused
+  file shows the provider's error. Without input modalities in the
+  `/models` list, every kind of file can be attached.
 - **Out of scope**: native APIs that are not Chat Completions compatible
   (Anthropic Messages, Google Gemini native API) and Azure OpenAI.
 

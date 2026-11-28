@@ -2,6 +2,8 @@
 // No streaming. The API key comes from getApiKey() and never appears in
 // errors, logs or results.
 
+import { userContentParts } from './attachments.js';
+
 /** Error kinds: http | provider | network | timeout | aborted | invalid_response */
 export class LlmError extends Error {
   constructor(kind, message, { status = null, details = null, durationMs = null } = {}) {
@@ -38,12 +40,17 @@ function standardMessage(raw) {
  * standard fields (mode "standard", for providers rejecting extra fields
  * such as reasoning or reasoning_content). Other messages are reduced to
  * {role, content}. Our metadata (date, usage, cost, model…) is never sent.
+ * A user message with attachments gets an array of content parts (its
+ * text, then one part per file, built from `files`: id -> Buffer); they are
+ * re-sent on every request, like the text.
  */
-export function toUpstreamMessages(messages, systemPrompt, { assistantMessages = 'raw' } = {}) {
+export function toUpstreamMessages(messages, systemPrompt, { assistantMessages = 'raw', files = null } = {}) {
   const out = [];
   if (typeof systemPrompt === 'string' && systemPrompt.trim()) out.push({ role: 'system', content: systemPrompt });
   for (const m of messages) {
-    if (!m.raw) out.push({ role: m.role, content: m.content });
+    if (!m.raw && Array.isArray(m.attachments) && m.attachments.length) {
+      out.push({ role: m.role, content: userContentParts(m.content, m.attachments, files) });
+    } else if (!m.raw) out.push({ role: m.role, content: m.content });
     else out.push(assistantMessages === 'standard' ? standardMessage(m.raw) : m.raw);
   }
   return out;
@@ -55,10 +62,11 @@ export function toUpstreamMessages(messages, systemPrompt, { assistantMessages =
  * settings: {temperature, maxTokens, reasoningEffort} — null/undefined = provider default.
  * compat (config): {sessionIdField, assistantMessages, maxTokensField}, see
  * server/config.js; the defaults are OpenRouter's.
+ * files: Map attachment id -> Buffer (attachments of the messages).
  */
-export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {} }) {
+export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {}, files = null }) {
   const { sessionIdField = 'session_id', assistantMessages = 'raw', maxTokensField = 'max_tokens' } = compat;
-  const body = { ...structuredClone(extraBody), model, messages: toUpstreamMessages(messages, systemPrompt, { assistantMessages }) };
+  const body = { ...structuredClone(extraBody), model, messages: toUpstreamMessages(messages, systemPrompt, { assistantMessages, files }) };
   if (typeof settings.temperature === 'number') body.temperature = settings.temperature;
   if (Number.isInteger(settings.maxTokens) && settings.maxTokens > 0) body[maxTokensField] = settings.maxTokens;
   if (typeof settings.reasoningEffort === 'string' && settings.reasoningEffort) {
@@ -142,7 +150,7 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
 
   /**
    * One non-streaming chat completion.
-   * @param {object} request {model, messages (stored format), systemPrompt, settings, sessionId, pricing?}
+   * @param {object} request {model, messages (stored format), systemPrompt, settings, sessionId, pricing?, files?}
    * @param {AbortSignal} [signal] aborts the request (stop button)
    * @returns {Promise<{id, model, provider, message, finishReason, usage, cost, durationMs}>}
    * @throws {LlmError}

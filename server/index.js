@@ -32,6 +32,9 @@ async function main() {
     await storage.init();
     // First start: example system prompts (e.g. suggested replies).
     if (await storage.seedSystemPrompts(EXAMPLE_SYSTEM_PROMPTS)) console.log('Example system prompts created');
+    // Uploads never sent (older than a day) and files of deleted conversations.
+    const cleaned = await storage.cleanAttachments();
+    if (cleaned) console.log(`Attachments: ${cleaned} orphan file(s) removed`);
   } catch (err) {
     console.error(`Cannot initialise storage in ${config.dataDir}: ${err.message}`);
     process.exit(1);

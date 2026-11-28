@@ -4,6 +4,7 @@ import { html } from './html.js';
 import { renderMessages } from './messages.js';
 import { renderPagination, buildUrl } from './pagination.js';
 import { totalsBlock } from './totals.js';
+import { formatSize } from '../attachments.js';
 
 /**
  * Pagination of the messages, rendered above ("top") and below ("bottom")
@@ -43,9 +44,11 @@ export function messagePagination(ctx, p, { conversationId, cpage = 1, position 
  *   prompt (links opening their dialogs)
  * @param {object|null} [options.totals] conversationTotals() result (block
  *   at the end of the prompt options, hidden without answers)
+ * @param {object} [options.attachments] file field (see attachmentsField)
  */
 export function conversationBody(req, {
   title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1, modelLine = '', totals = null,
+  attachments = {},
 }) {
   const p = pagination ?? { page: 1, pageCount: 1, perPage: 20, total: 0, start: 0, end: 0 };
   const nav = (position) => messagePagination(req, p, { conversationId, cpage, position });
@@ -61,7 +64,7 @@ ${renderMessages(req, messages, p.start, p.end, { ...display, conversationId })}
 <textarea id="prompt" name="text" rows="4" aria-describedby="prompt-help">
 ${promptText}</textarea>
 <p id="prompt-help" class="help">${req.t('prompt.help')}</p>
-<div class="prompt-actions">
+${attachmentsField(req, attachments)}<div class="prompt-actions">
 <button type="submit" id="send-button"${pending ? html` hidden` : ''}>${req.t('prompt.send')}</button>
 <button type="button" id="stop-button"${pending ? '' : html` hidden`}>${req.t('prompt.stop')}</button>
 </div>
@@ -70,6 +73,31 @@ ${promptText}</textarea>
 ${modelLine}
 ${totalsBlock(req, totals)}
 </div>`;
+}
+
+/**
+ * File field of the prompt form and the list of attached files (filled by
+ * app.js; hidden without JavaScript, like sending).
+ * @param {object} req
+ * @param {object} options
+ * @param {number} [options.maxCount] files per message
+ * @param {number} [options.maxSize] bytes per file
+ * @param {string[]} [options.modalities] input modalities of the selected
+ *   model ([] = unknown: every kind accepted)
+ * @param {Array} [options.initial] clientAttachment()s listed at load
+ *   (attachments of an interrupted request)
+ */
+export function attachmentsField(req, { maxCount = 10, maxSize = 5 * 1024 * 1024, modalities = [], initial = [] } = {}) {
+  const sizeText = formatSize(req, maxSize);
+  return html`<div id="attachments" class="attachments" hidden data-max-count="${maxCount}" data-max-size="${maxSize}" data-max-size-text="${sizeText}" data-modalities="${modalities.join(',')}" data-initial="${JSON.stringify(initial)}">
+<label for="attachment-input">${req.t('attachments.label')}</label>
+<input type="file" id="attachment-input" multiple aria-describedby="attachment-help attachment-error">
+<p id="attachment-help" class="help">${req.t('attachments.help', { n: maxCount, size: sizeText })}</p>
+<p id="attachment-error" class="field-error" hidden></p>
+<p id="attachment-list-title" class="attachments-title" hidden></p>
+<ul id="attachment-list" class="attachment-list" aria-labelledby="attachment-list-title" hidden></ul>
+</div>
+`;
 }
 
 /** 404 page body. */

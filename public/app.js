@@ -275,6 +275,202 @@
     return { request, on, isOpen, setConversationId };
   }
 
+  // ---- Attachments (#attachments, rendered hidden by the server, shown
+  // here like sending). Files are uploaded as soon as they are chosen
+  // (POST /attachments), so errors come at once: shown next to the file
+  // field (part of its description) and announced. Each attached file is
+  // listed with a Remove button; files the selected model cannot read
+  // (its input modalities; none known = all accepted) are marked, and
+  // sending is refused while there are some.
+
+  const MODALITY_OF_KIND = { image: 'image', file: 'file', audio: 'audio', video: 'video' };
+
+  function createAttachments() {
+    const box = document.getElementById('attachments');
+    const input = document.getElementById('attachment-input');
+    const errorEl = document.getElementById('attachment-error');
+    const titleEl = document.getElementById('attachment-list-title');
+    const listEl = document.getElementById('attachment-list');
+    if (!box || !input || !errorEl || !titleEl || !listEl) return null;
+    const maxCount = Number(box.dataset.maxCount) || 10;
+    const maxSize = Number(box.dataset.maxSize) || 5 * 1024 * 1024;
+    const maxSizeText = box.dataset.maxSizeText || '';
+    let modalities = (box.dataset.modalities || '').split(',').filter(Boolean);
+    const items = new Map(); // id -> attachment (server's clientAttachment)
+    let uploads = 0;
+
+    const accepted = (a) => !modalities.length || !MODALITY_OF_KIND[a.kind] || modalities.includes(MODALITY_OF_KIND[a.kind]);
+    const refused = () => [...items.values()].filter((a) => !accepted(a));
+
+    function setError(text) {
+      errorEl.textContent = text || '';
+      errorEl.hidden = !text;
+    }
+
+    function updateTitle() {
+      const n = items.size;
+      titleEl.textContent = t('attachmentsTitle', { n });
+      titleEl.hidden = n === 0;
+      listEl.hidden = n === 0;
+    }
+
+    function updateMark(li, a) {
+      const mark = li.querySelector('.attachment-refused');
+      if (mark) mark.hidden = accepted(a);
+    }
+
+    function add(a) {
+      if (!a?.id || items.has(a.id)) return;
+      items.set(a.id, a);
+      const li = document.createElement('li');
+      li.dataset.id = a.id;
+      const name = document.createElement('span');
+      name.className = 'attachment-name';
+      name.textContent = a.name;
+      const info = document.createElement('span');
+      info.className = 'attachment-info';
+      info.textContent = ` (${t('attachmentInfo', { kind: a.kindText ?? a.kind, size: a.sizeText ?? '' })})`;
+      const mark = document.createElement('span');
+      mark.className = 'attachment-refused';
+      mark.textContent = ` – ${t('attachmentNotAccepted')}`;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'attachment-remove';
+      button.textContent = t('attachmentRemove');
+      button.setAttribute('aria-label', t('attachmentRemoveLabel', { name: a.name }));
+      li.append(name, info, mark, ' ', button);
+      updateMark(li, a);
+      listEl.append(li);
+      updateTitle();
+    }
+
+    /** Remove from the list; with moveFocus the focus goes to a neighbour. */
+    function removeItem(id, moveFocus) {
+      const li = [...listEl.children].find((el) => el.dataset.id === id);
+      if (!li) return;
+      const neighbour = li.nextElementSibling ?? li.previousElementSibling;
+      li.remove();
+      items.delete(id);
+      updateTitle();
+      if (moveFocus) (neighbour?.querySelector('button') ?? input).focus();
+    }
+
+    async function upload(file) {
+      const response = await fetch('/attachments', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.id) {
+        const err = new Error(data.error || 'failed');
+        err.code = data.error || 'failed';
+        throw err;
+      }
+      return data;
+    }
+
+    input.addEventListener('change', async () => {
+      const files = [...(input.files ?? [])];
+      input.value = '';
+      if (!files.length) return;
+      setError(null);
+      const errors = [];
+      const added = [];
+      const pending = [];
+      for (const file of files) {
+        if (items.size + uploads >= maxCount) {
+          errors.push(t('attachmentTooMany', { n: maxCount }));
+          break;
+        }
+        if (file.size > maxSize) {
+          errors.push(t('attachmentTooLarge', { name: file.name, size: maxSizeText }));
+          continue;
+        }
+        if (file.size === 0) {
+          errors.push(t('attachmentEmpty', { name: file.name }));
+          continue;
+        }
+        uploads++;
+        pending.push(upload(file).then((a) => ({ a }), (err) => ({ err, file })).finally(() => { uploads--; }));
+      }
+      // Uploads run in parallel; the list keeps the order of the selection.
+      for (const { a, err, file } of await Promise.all(pending)) {
+        if (a) {
+          add(a);
+          added.push(a);
+          continue;
+        }
+        errors.push(err.code === 'too_large' ? t('attachmentTooLarge', { name: file.name, size: maxSizeText })
+          : err.code === 'empty' ? t('attachmentEmpty', { name: file.name })
+            : t('attachmentFailed', { name: file.name }));
+      }
+      setError(errors.join(' '));
+      const parts = [];
+      if (added.length === 1) parts.push(t('attachmentAdded', { name: added[0].name }));
+      else if (added.length > 1) parts.push(t('attachmentsAdded', { n: added.length }));
+      if (added.some((a) => !accepted(a))) parts.push(t('attachmentsUnsupported', { names: refused().map((a) => a.name).join(', ') }));
+      parts.push(...errors);
+      if (parts.length) announce(parts.join(' '));
+    });
+
+    listEl.addEventListener('click', (event) => {
+      const button = event.target.closest?.('button.attachment-remove');
+      const li = button?.closest('li');
+      if (!li) return;
+      const a = items.get(li.dataset.id);
+      // The upload is deleted on the server too (an orphan is cleaned anyway).
+      fetch(`/attachments/${encodeURIComponent(li.dataset.id)}`, { method: 'DELETE' }).catch(() => {});
+      removeItem(li.dataset.id, true);
+      setError(null);
+      if (a) announce(t('attachmentRemoved', { name: a.name }));
+    });
+
+    let initial = [];
+    try { initial = JSON.parse(box.dataset.initial || '[]'); } catch { initial = []; }
+    for (const a of initial) add(a);
+    updateTitle();
+    box.hidden = false;
+
+    return {
+      ids: () => [...items.keys()],
+      /** Names of non-text files among these ids. */
+      names: (ids) => ids.map((id) => items.get(id)).filter((a) => a && a.kind !== 'text').map((a) => a.name),
+      /** Why the files cannot be sent now, or null. */
+      problem() {
+        if (uploads > 0) return t('attachmentsUploading');
+        const bad = refused();
+        return bad.length ? t('attachmentsUnsupported', { names: bad.map((a) => a.name).join(', ') }) : null;
+      },
+      /** After sending: the files now belong to the message. */
+      forget(ids) {
+        for (const id of ids) removeItem(id, false);
+        setError(null);
+      },
+      /** Files of a removed message (stop, error) come back to the list. */
+      restore(list) {
+        if (Array.isArray(list)) for (const a of list) add(a);
+      },
+      /** Model changed: re-check. @returns {string|null} problem text */
+      setModalities(list) {
+        if (!Array.isArray(list)) return null;
+        modalities = list;
+        for (const li of listEl.children) {
+          const a = items.get(li.dataset.id);
+          if (a) updateMark(li, a);
+        }
+        const bad = refused();
+        return bad.length ? t('attachmentsUnsupported', { names: bad.map((a) => a.name).join(', ') }) : null;
+      },
+    };
+  }
+
+  let attachmentsUi = null;
+
   // ---- Chat: sending, waiting state, answers, stop, errors, catching up.
   //
   // The page shows one page of messages (#messages, data-page / data-per-page
@@ -291,6 +487,7 @@
     const newNotice = document.getElementById('new-messages-notice');
     const heading = document.getElementById('conversation-title');
     if (!form || !prompt || !sendButton || !stopButton || !messagesEl) return;
+    attachmentsUi = createAttachments();
 
     let conversationId = main.getAttribute('data-conversation-id') || null;
     let waiting = !stopButton.hidden;
@@ -410,22 +607,31 @@
       return el ? (el.querySelector(':scope > h2') ?? el) : null;
     }
 
-    /** Remove a displayed message; returns its Markdown source. */
+    /**
+     * Remove a displayed message.
+     * @returns {{text, attachments}|null} its Markdown source and attached files
+     */
     function removeMessage(index) {
       const el = document.getElementById(`message-${index}`);
       if (!el) return null;
       const text = el.dataset.source ?? null;
+      let attachments = [];
+      try { attachments = JSON.parse(el.dataset.attachments || '[]'); } catch { attachments = []; }
       el.remove();
-      return text;
+      return { text, attachments };
     }
 
     function removeErrors() {
       for (const el of messagesEl.querySelectorAll('.message-error')) el.remove();
     }
 
-    /** Put the text of an unanswered message back, without erasing a draft. */
-    function restoreText(text) {
+    /**
+     * Put the text of an unanswered message back, without erasing a draft;
+     * its attached files go back to the list.
+     */
+    function restoreText(text, attachments) {
       if (typeof text === 'string' && !prompt.value.trim()) prompt.value = text;
+      attachmentsUi?.restore(attachments);
     }
 
     /** Focus the answer according to the server option focusOnAnswer. */
@@ -486,17 +692,25 @@
     }
 
     /**
-     * Send the prompt text, or `override` (a suggested reply; a draft in the
-     * prompt is then left untouched).
+     * Send the prompt text and the attached files, or `override` (a
+     * suggested reply, sent alone; a draft and the attached files are then
+     * left untouched).
      */
     async function submit(override) {
       if (sending || waiting) {
         announce(t('busy'));
         return;
       }
-      const text = typeof override === 'string' ? override : prompt.value;
-      if (!text.trim()) {
+      const isOverride = typeof override === 'string';
+      const text = isOverride ? override : prompt.value;
+      const files = isOverride ? [] : (attachmentsUi?.ids() ?? []);
+      if (!text.trim() && !files.length) {
         announce(t('emptyMessage'));
+        return;
+      }
+      const problem = files.length ? attachmentsUi.problem() : null;
+      if (problem) {
+        announce(problem);
         return;
       }
       if (!connection.isOpen()) {
@@ -507,8 +721,9 @@
       removeErrors();
       setWaiting(true);
       try {
-        const reply = await connection.request('send', { conversationId, text });
-        if (prompt.value === text) prompt.value = '';
+        const reply = await connection.request('send', { conversationId, text, attachments: files });
+        if (!isOverride && prompt.value === text) prompt.value = '';
+        if (files.length) attachmentsUi.forget(files);
         if (reply.created) adoptConversation(reply);
         if (pageOf(reply.index) !== page) {
           // The message opens a new page (or this is an older page): go to
@@ -526,8 +741,13 @@
         announce(t('messageSent'));
       } catch (err) {
         setWaiting(false);
-        const key = { busy: 'busy', too_long: 'tooLong', not_found: 'conversationNotFound', disconnected: 'notConnected' }[err.code] ?? 'sendFailed';
-        announce(t(key));
+        const key = {
+          busy: 'busy', too_long: 'tooLong', not_found: 'conversationNotFound', disconnected: 'notConnected',
+          too_many_attachments: 'attachmentTooMany', attachment_not_found: 'attachmentNotFound', unsupported_attachment: 'attachmentsUnsupported',
+        }[err.code] ?? 'sendFailed';
+        // Refused by the server although accepted here (models list changed).
+        const names = attachmentsUi?.names(files).join(', ') ?? '';
+        announce(t(key, { n: Number(document.getElementById('attachments')?.dataset.maxCount) || 10, names }));
       } finally {
         sending = false;
       }
@@ -589,7 +809,7 @@
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
       setMessageCount(msg.messageCount);
       setWaiting(false);
-      restoreText(msg.text);
+      restoreText(msg.text, msg.attachments);
       announce(t('requestStopped'));
     });
 
@@ -598,7 +818,7 @@
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
       if (typeof msg.messageCount === 'number') setMessageCount(msg.messageCount);
       setWaiting(false);
-      restoreText(msg.text);
+      restoreText(msg.text, msg.attachments);
       removeErrors();
       messagesEl.insertAdjacentHTML('beforeend', msg.html);
       announce(t('requestFailed'));
@@ -628,10 +848,10 @@
         }
       } else if (state.messageCount < messageCount) {
         // The request ended (stop or error) while we were disconnected.
-        let text = null;
-        for (let i = messageCount - 1; i >= state.messageCount; i--) text = removeMessage(i) ?? text;
+        let removed = null;
+        for (let i = messageCount - 1; i >= state.messageCount; i--) removed = removeMessage(i) ?? removed;
         setMessageCount(state.messageCount);
-        if (wasWaiting && !state.pending) restoreText(text);
+        if (wasWaiting && !state.pending) restoreText(removed?.text ?? null, removed?.attachments);
       }
       setWaiting(state.pending);
       if (wasWaiting && !state.pending) {
@@ -1043,8 +1263,9 @@
         if (!response.ok || !data.ok) throw new Error(data.error || 'failed');
         if (nameEl) nameEl.textContent = data.modelName;
         setParametersSummary(data.parametersSummary);
+        const problem = attachmentsUi?.setModalities(data.inputModalities) ?? null;
         close();
-        announce(t('modelSelected', { name: data.modelName }));
+        announce(problem ? `${t('modelSelected', { name: data.modelName })} ${problem}` : t('modelSelected', { name: data.modelName }));
       } catch {
         count.textContent = t('modelFailed');
       } finally {
@@ -1065,6 +1286,7 @@
       if (msg.conversationId !== (main.getAttribute('data-conversation-id') || null)) return;
       if (nameEl && msg.modelName) nameEl.textContent = msg.modelName;
       setParametersSummary(msg.parametersSummary);
+      attachmentsUi?.setModalities(msg.inputModalities);
     });
   }
 

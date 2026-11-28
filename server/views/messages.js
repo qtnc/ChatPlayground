@@ -9,10 +9,13 @@
 //     [assistant] <details class="reasoning"> (reasoning, collapsed)
 //     <div class="message-content markdown"> (user messages: line breaks kept;
 //       assistant messages: ```buttons blocks become suggested replies)
+//     [attachments] <div class="message-attachments"> "Attached files (N)" and
+//       a list: link to the file (download), kind and size, small image
 //     <details class="message-details"> "Details of message N": copy button
 //       (shown by app.js), "Create a branch from message N" form, [assistant] model, system prompt, and a list:
 //       tokens, cost, duration
-// data-source holds the Markdown source (copy, text restored on stop).
+// data-source holds the Markdown source (copy, text restored on stop);
+// data-attachments the attached files (JSON, restored on stop).
 //
 // Consecutive messages of the same role (possible later with tools) form one
 // display group: only the first one has a heading; storage keeps them apart.
@@ -21,6 +24,7 @@
 import { html, raw } from './html.js';
 import { renderMarkdown } from '../markdown.js';
 import { normalizeUsage } from '../llm.js';
+import { clientAttachment } from '../attachments.js';
 
 /** Display options from the server config. */
 export function displayOptions(config = {}) {
@@ -185,6 +189,28 @@ export function codeOptions(ctx) {
 }
 
 /**
+ * Attached files of a user message: links to download them (images are
+ * also shown small, alt = file name).
+ * @param {string|null} conversationId no links when null
+ */
+export function renderAttachments(ctx, attachments, index, conversationId) {
+  if (!Array.isArray(attachments) || !attachments.length) return '';
+  const titleId = `message-${index}-attachments`;
+  return html`<div class="message-attachments">
+<p id="${titleId}" class="attachments-title">${ctx.t('attachments.messageTitle', { n: attachments.length })}</p>
+<ul aria-labelledby="${titleId}">
+${attachments.map((a) => {
+    const info = clientAttachment(ctx, a);
+    const href = conversationId ? `/attachments/${conversationId}/${a.id}` : null;
+    return html`<li>${href ? html`<a href="${href}">${a.name}</a>` : a.name} ${ctx.t('attachments.info', { kind: info.kindText, size: info.sizeText })}${a.kind === 'image' && href ? html`
+<img class="attachment-image" src="${href}" alt="${a.name}" loading="lazy">` : ''}</li>
+`;
+  })}</ul>
+</div>
+`;
+}
+
+/**
  * One message.
  * @param {object} ctx {t, locale, formatLocale}
  * @param {object} message stored message
@@ -202,6 +228,7 @@ export function renderMessage(ctx, message, index, { showReasoning = true, conti
   const reasoning = role === 'assistant' && showReasoning ? reasoningText(message) : null;
   const { info, list } = messageStats(ctx, message);
   const date = formatDate(ctx, message.date);
+  const attachments = Array.isArray(message.attachments) && message.attachments.length ? message.attachments : null;
   const heading = continued
     ? ''
     : html`<h2 id="message-${index}-heading" tabindex="-1">${messageHeading(ctx, message, index)}</h2>
@@ -210,13 +237,13 @@ export function renderMessage(ctx, message, index, { showReasoning = true, conti
   const continuedDate = continued && date
     ? html`<p><time datetime="${message.date}">${date}</time></p>
 ` : '';
-  return html`<div class="message message-${role}${continued ? ' message-continued' : ''}" id="message-${index}" data-index="${index}" data-role="${role}" data-source="${text}"${continued ? html` tabindex="-1"` : ''}>
+  return html`<div class="message message-${role}${continued ? ' message-continued' : ''}" id="message-${index}" data-index="${index}" data-role="${role}" data-source="${text}"${attachments ? html` data-attachments="${JSON.stringify(attachments.map((a) => clientAttachment(ctx, a)))}"` : ''}${continued ? html` tabindex="-1"` : ''}>
 ${heading}${reasoning ? html`<details class="reasoning">
 <summary>${ctx.t('message.reasoning')}</summary>
 <div class="reasoning-content markdown">${raw(renderMarkdown(reasoning, { code: codeOptions(ctx) }))}</div>
 </details>
 ` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null, code: codeOptions(ctx) }))}</div>
-<details class="message-details">
+${renderAttachments(ctx, attachments, index, conversationId)}<details class="message-details">
 <summary>${ctx.t('message.details', { n: index + 1 })}</summary>
 ${continuedDate}<div class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button>
 ${conversationId ? html`<form class="branch-form" method="post" action="/c/${conversationId}/branch"><input type="hidden" name="index" value="${index}"><button type="submit" class="branch-button">${ctx.t('message.branch', { n: index + 1 })}</button></form>

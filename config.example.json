@@ -20,5 +20,7 @@
   "numberLocale": null,
   "sessionIdField": "session_id",
   "assistantMessages": "raw",
-  "maxTokensField": "max_tokens"
+  "maxTokensField": "max_tokens",
+  "maxAttachmentSize": 5242880,
+  "maxAttachments": 10
 }

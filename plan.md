@@ -34,9 +34,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 
 ## Current status
 
-- **Next: Step 20 (file attachments).** Steps 18 (code blocks) and 19
-  (branch a conversation) done. Steps 18–20 added on
-  2026-11-28 at the user's request. Step 16 skipped.
+- **Steps 18–20 done** (code blocks, branch a conversation, file
+  attachments; added on 2026-11-28 at the user's request). No step
+  scheduled next: see "Later / optional". Step 20's real image request
+  done (free Nvidia vision model). Step 16 skipped.
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -775,6 +776,68 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   an even messagesPerPage they always land on the page of their
   question; otherwise the notice link is still shown). Checked in the
   browser pane with the mock (21st message, and sending from page 1).
+- 2026-11-28 — Step 20 done (file attachments), with the mock only:
+  - `server/attachments.js`: kind detection (`detectKind`: type, else
+    extension, else UTF-8 sniffing; text/* not UTF-8 decoded as
+    Windows-1252; SVG is text), name cleaning, content parts
+    (`attachmentPart`, text files fenced with a fence longer than any
+    backtick run), `unsupportedKinds` (input modalities; empty = all
+    accepted), display texts (`formatSize`, `kindText`,
+    `clientAttachment` = meta + kindText + sizeText for the client).
+  - Storage: `attachments/pending/<id>.{json,data}` and
+    `attachments/<conversation>/<id>.{json,data}`; claim (send), release
+    (stop / error / interrupted: back to pending, mtime touched), copy
+    (branch), delete (with the conversation, called by `chat.remove`),
+    `cleanAttachments` at startup (pending older than a day, folders of
+    unknown conversations).
+  - Routes: `POST /attachments` (raw body, `X-File-Name` URI-encoded,
+    413 `{error: too_large, maxSize}`, 400 `{error: empty}`),
+    `DELETE /attachments/:id` (pending only), `GET
+    /attachments/:cid/:id` (png/jpeg/gif/webp inline, everything else
+    `attachment`; nosniff, CSP sandbox).
+  - chat.send takes `attachments` (ids); text may be empty with files
+    (title from the file names); refusals `too_many_attachments`,
+    `attachment_not_found`, `unsupported_attachment` (server check of
+    the modalities too). Files are read in the job (`loadFiles`) and
+    passed to `buildRequestBody` as `files` (Map id -> Buffer); a
+    missing file becomes a text part "[Attachment unavailable: name]".
+  - stopped / error pushes carry `attachments`; the page of an
+    interrupted request lists them again (`data-initial`); user messages
+    carry `data-attachments` (restore after a catch-up).
+  - Model choice JSON and `settings` push carry `inputModalities`
+    (client re-checks the list).
+  - Client: `createAttachments()` in app.js (upload on selection, in
+    parallel, list kept in selection order; Remove focuses the next /
+    previous Remove button, else the file field). A suggested reply is
+    sent without the attached files.
+  - Mock: `#attachments` lists the received parts; samples
+    `mock/fixtures/sample.{txt,png,pdf,wav}` (`.gitattributes`: binary);
+    the fixture model `google/gemini-4-neon` already has every modality.
+  - Tests: `test/attachments.test.js` (13 tests), models test updated.
+    155/155.
+  - Checked in the browser pane (French UI) with launch configurations
+    `mock-alt` (3011) + `app-mock-alt` (3010, `config.mock-alt.local.json`,
+    data in `data-mock-alt/`) because another session used 3000/3001:
+    files added through a script (DataTransfer, the native file dialog
+    cannot be driven), too big file refused, PDF marked "not accepted"
+    with the default model, sending refused, Remove + focus, sending,
+    answer listing the parts, thumbnail, model change by push unmarking,
+    stop restoring text and files, resend, PDF download headers.
+  - Real request (user agreed, 2 requests): `sample.png` (32x32) with
+    "Describe this image in one short sentence", sent through the app's
+    own `createLlmClient` / `buildRequestBody` (content parts: text,
+    image_url with a data: URL). `google/gemma-4-31b-it:free`: HTTP 429
+    "temporarily rate-limited upstream" (shared free pool of Google AI
+    Studio, shown as a normal error). `nvidia/nemotron-3.5-super-vl:free`
+    (provider Nvidia): correct answer ("A thick, light blue diagonal
+    stripe runs across a dark blue background."), 288 prompt tokens,
+    262 completion tokens (246 reasoning), cost 0, 2.8 s.
+- 2026-11-28 — Fix (user report: the file field appeared only after F5,
+  after choosing a model). Not reproducible: the field never depends on
+  the model. Cause: Chrome reused a cached `app.js` from before step 20
+  (static files had no Cache-Control, heuristic caching). Static files
+  are now served with `Cache-Control: no-cache` (revalidated on every
+  load, 304 when unchanged); test in pages.test.js. 156/156.
 
 ---
 
@@ -847,6 +910,7 @@ server/
   chat.js             send / answer / stop / error logic, shared by routes and ws
   models.js           /models fetch, raw JSON cache, periodic refresh, normalisation
   markdown.js         markdown-it instance with heading shift
+  attachments.js      file kinds, request content parts, size / kind texts
   storage/
     index.js          storage interface
     json-files.js     flat JSON implementation
@@ -858,12 +922,15 @@ locales/
   fr.json
 mock/                 stub server, fully separate from the application
   server.js
-  fixtures/           canned answers, models list, captured real responses
+  fixtures/           canned answers, models list, captured real responses,
+                      sample attachments (sample.txt/.png/.pdf/.wav)
 data/                 (git-ignored) runtime data
   conversations/<uuid>.json
   system-prompts.json
   models-cache.json
   last-settings.json
+  attachments/pending/<id>.{json,data}          uploads not sent yet
+  attachments/<conversation>/<id>.{json,data}   files of sent messages
 test/                 node:test unit tests
 config.example.json   committed; config.json is git-ignored
 ```
@@ -1305,40 +1372,40 @@ attachments):
 - video: `video_url` with a `data:` URL (modality `video`).
 
 Tasks:
-- [ ] Config: `maxAttachmentSize` (default 5 MB) and `maxAttachments` per
+- [x] Config: `maxAttachmentSize` (default 5 MB) and `maxAttachments` per
       message (default 10), in `DEFAULTS`, validation, `config.example.json`.
-- [ ] Storage interface: attachments as separate files (not inside the
+- [x] Storage interface: attachments as separate files (not inside the
       conversation JSON), e.g. `saveAttachment`, `getAttachment`,
       `deleteAttachments(conversationId)`, `copyAttachments` (branch).
       Uploads before the first message go to a pending area; orphans older
       than a day are removed at startup.
-- [ ] Upload: `POST /attachments` with the raw file body (`express.raw`
+- [x] Upload: `POST /attachments` with the raw file body (`express.raw`
       limited to `maxAttachmentSize`, name in a header), returns
       `{id, name, type, size, kind}`; errors (too big, too many) shown
       next to the file field. Done on selection, so errors come at once.
-- [ ] UI (JS only, like sending): native `<input type="file" multiple>`
+- [x] UI (JS only, like sending): native `<input type="file" multiple>`
       with a visible label near the prompt, then a list "Attached files
       (N)": name, type, size, a "Remove «name»" button each; announcements
       through `announce()`. Files whose kind the selected model does not
       accept (from `input_modalities`; unknown modalities = allowed) are
       marked in the list and sending is refused with an explanation;
       changing the model re-checks.
-- [ ] `send` carries attachment ids; the stored user message gets
+- [x] `send` carries attachment ids; the stored user message gets
       `attachments: [{id, name, type, size, kind}]`; content parts are
       built in `buildRequestBody()` from stored files on every request
       (attachments are re-sent each turn, like the text: noted in the
       README, cost).
-- [ ] Display in the user message: list of attached files (download link
+- [x] Display in the user message: list of attached files (download link
       `GET /attachments/<conversation>/<id>`, size), images shown small
       with `alt` = file name. Copy button unchanged (text only).
-- [ ] Stop / error / interrupted request: the attachments go back to the
+- [x] Stop / error / interrupted request: the attachments go back to the
       list next to the textarea with the text.
-- [ ] Deleting a conversation deletes its attachments; branching (step
+- [x] Deleting a conversation deletes its attachments; branching (step
       19) copies them.
-- [ ] Mock: content arrays accepted; keyword `#attachments` answers with a
+- [x] Mock: content arrays accepted; keyword `#attachments` answers with a
       summary of the received parts; a mock model with image, file, audio
       and video modalities; small sample files in `mock/fixtures/`.
-- [ ] Tests: storage, upload limits, request body per kind, modality
+- [x] Tests: storage, upload limits, request body per kind, modality
       check, display.
 
 **Done when**: with the mock, a text file, an image, a PDF and an audio
@@ -1384,6 +1451,11 @@ usual rules (no hack for one screen reader that degrades another).
    on fields with errors.
 
 ### Later / optional (not scheduled)
+- Next step to prepare (user, 2026-11-28): image generation (send
+  `modalities: ["image", "text"]` for models with image output, store
+  `message.images` as files like attachments, display + download, re-send)
+  and a "Download" button on code blocks (file name from the language or
+  from the info string).
 - Automatic title via an LLM request (model + system prompt configurable server-side).
 - Model sorting by price, filtering by modality.
 - Authentication / multi-user (default server key, optional per-user key).

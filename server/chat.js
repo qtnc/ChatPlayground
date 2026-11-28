@@ -11,12 +11,18 @@ import { layoutTitle, conversationOptionsLabel } from './views/layout.js';
 import { effectiveSettings } from './parameters.js';
 import { tokenPricing } from './models.js';
 import { snapshotOf } from './system-prompts.js';
+import { unsupportedKinds, attachmentIds, clientAttachment } from './attachments.js';
+import { isValidId } from './storage/index.js';
 
 export const MAX_MESSAGE_LENGTH = 200_000;
 export const MAX_TITLE_LENGTH = 200;
 
 export class ChatError extends Error {
-  /** code: invalid_request | not_found | busy | too_long | empty_title | unknown_prompt */
+  /**
+   * code: invalid_request | not_found | busy | too_long | empty_title |
+   * unknown_prompt | too_many_attachments | attachment_not_found |
+   * unsupported_attachment
+   */
   constructor(code, message = code) {
     super(message);
     this.name = 'ChatError';
@@ -39,8 +45,10 @@ export function makeTitle(text, maxWords = 8, maxLength = 80) {
 /**
  * A conversation ending with a user message while no job is pending was
  * interrupted by a server crash or a hard kill (a clean shutdown removes the
- * message, like stop). Remove that message, as stop would have done.
- * @returns {Promise<string|null>} text of the removed message, or null
+ * message, like stop). Remove that message, as stop would have done; its
+ * attachments go back to the pending area (listed again near the prompt).
+ * @returns {Promise<{text: string|null, attachments: Array}|null>} what
+ *   was removed, or null
  */
 export async function repairInterrupted(storage, jobs, conversation) {
   const last = conversation.messages.at(-1);
@@ -48,8 +56,24 @@ export async function repairInterrupted(storage, jobs, conversation) {
   conversation.messages.pop();
   conversation.updatedAt = conversation.messages.at(-1)?.date ?? conversation.createdAt;
   await storage.saveConversation(conversation);
-  return typeof last.content === 'string' ? last.content : null;
+  const attachments = await releaseOf(storage, conversation.id, last);
+  return { text: typeof last.content === 'string' ? last.content : null, attachments };
 }
+
+/** Move the attachments of a removed user message back to pending. */
+async function releaseOf(storage, conversationId, message) {
+  const ids = Array.isArray(message.attachments) ? message.attachments.map((a) => a.id) : [];
+  if (!ids.length || !storage.releaseAttachments) return [];
+  try {
+    return await storage.releaseAttachments(conversationId, ids);
+  } catch (err) {
+    console.error(`Chat: cannot release the attachments of ${conversationId}:`, err.message);
+    return [];
+  }
+}
+
+/** Stored form of an attachment in a message. */
+const storedAttachment = ({ id, name, type, size, kind }) => ({ id, name, type, size, kind });
 
 export function defaultSettings(config) {
   return { model: config.defaultModel, temperature: null, maxTokens: null, reasoningEffort: null };
@@ -69,6 +93,17 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   const display = displayOptions(config);
   const locks = new Map(); // conversationId -> tail promise
   const finishing = new Set(); // promises of jobs not fully handled yet
+  const maxAttachments = config.maxAttachments ?? 10;
+
+  /** Contents of every attachment of the messages: id -> Buffer (missing: absent). */
+  async function loadFiles(conversationId, messages) {
+    const files = new Map();
+    for (const id of attachmentIds(messages)) {
+      const data = await storage.getAttachmentData(conversationId, id);
+      if (data) files.set(id, data);
+    }
+    return files;
+  }
 
   /** Run fn() after previous operations on the same conversation. */
   function withLock(id, fn) {
@@ -82,12 +117,17 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
 
   /**
    * Store a user message and start the upstream request.
-   * @param {object} params {conversationId: string|null, text}
+   * @param {object} params {conversationId: string|null, text, attachments:
+   *   ids of pending uploads (the text may then be empty)}
    * @returns {Promise<{conversation, created: boolean, index: number}>}
    * @throws {ChatError}
    */
-  async function send({ conversationId, text }) {
-    if (typeof text !== 'string' || !text.trim()) throw new ChatError('invalid_request', 'Empty message');
+  async function send({ conversationId, text, attachments = [] }) {
+    if (!Array.isArray(attachments) || !attachments.every(isValidId) || new Set(attachments).size !== attachments.length) {
+      throw new ChatError('invalid_request');
+    }
+    if (attachments.length > maxAttachments) throw new ChatError('too_many_attachments');
+    if (typeof text !== 'string' || (!text.trim() && !attachments.length)) throw new ChatError('invalid_request', 'Empty message');
     if (text.length > MAX_MESSAGE_LENGTH) throw new ChatError('too_long');
     if (conversationId !== null && typeof conversationId !== 'string') throw new ChatError('invalid_request');
 
@@ -101,7 +141,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         const { systemPromptId = null, ...last } = (await storage.getLastSettings()) ?? {};
         conversation = {
           id,
-          title: makeTitle(text, config.titleWords),
+          title: '', // set below (may come from the file names)
           createdAt: now,
           updatedAt: now,
           settings: { ...defaultSettings(config), ...last },
@@ -115,7 +155,28 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         if (jobs.isPending(id)) throw new ChatError('busy');
       }
 
+      // Attachments: uploaded (pending), readable by the model (when its
+      // input modalities are known), then moved to the conversation.
+      const metas = [];
+      for (const attachmentId of attachments) {
+        const meta = await storage.getAttachment(null, attachmentId);
+        if (!meta) throw new ChatError('attachment_not_found');
+        metas.push(meta);
+      }
+      if (unsupportedKinds(metas, models?.peek(conversation.settings.model)?.inputModalities).length) {
+        throw new ChatError('unsupported_attachment');
+      }
+      if (metas.length) {
+        try {
+          await storage.claimAttachments(id, attachments);
+        } catch {
+          throw new ChatError('attachment_not_found'); // e.g. sent from another tab meanwhile
+        }
+      }
+      if (created) conversation.title = makeTitle(text.trim() ? text : metas.map((m) => m.name).join(' '), config.titleWords);
+
       const userMessage = { role: 'user', content: text, date: now };
+      if (metas.length) userMessage.attachments = metas.map(storedAttachment);
       conversation.messages.push(userMessage);
       conversation.updatedAt = now;
       await storage.saveConversation(conversation);
@@ -132,7 +193,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         pricing: tokenPricing(model),
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
-      const done = jobs.start(id, (signal) => llm.complete(request, signal))
+      const done = jobs.start(id, async (signal) => llm.complete({ ...request, files: await loadFiles(id, conversation.messages) }, signal))
         .then((end) => withLock(id, () => finish(id, { index, userMessage, systemPromptName }, end)))
         .catch((err) => console.error(`Chat: cannot finish request of ${id}:`, err));
       finishing.add(done);
@@ -142,14 +203,18 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     });
   }
 
-  /** Remove the unanswered user message (stop/error). Returns true if removed. */
+  /**
+   * Remove the unanswered user message (stop/error); its attachments go
+   * back to pending.
+   * @returns {Promise<Array|null>} released attachments, null if not removed
+   */
   async function removeUserMessage(conversation, index, userMessage) {
     const m = conversation.messages[index];
-    if (!m || m.role !== 'user' || m.date !== userMessage.date || index !== conversation.messages.length - 1) return false;
+    if (!m || m.role !== 'user' || m.date !== userMessage.date || index !== conversation.messages.length - 1) return null;
     conversation.messages.splice(index, 1);
     conversation.updatedAt = conversation.messages.at(-1)?.date ?? conversation.createdAt;
     await storage.saveConversation(conversation);
-    return true;
+    return releaseOf(storage, conversation.id, m);
   }
 
   async function finish(id, { index, userMessage, systemPromptName }, end) {
@@ -192,10 +257,13 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       return;
     }
 
-    const removed = await removeUserMessage(conversation, index, userMessage);
-    const removedIndex = removed ? index : null;
+    const released = await removeUserMessage(conversation, index, userMessage);
+    const removedIndex = released ? index : null;
+    const attachmentsOf = (ctx) => (released ?? []).map((meta) => clientAttachment(ctx, meta));
     if (end.status === 'stopped') {
-      notify(id, () => ({ type: 'stopped', conversationId: id, removedIndex, text, messageCount: conversation.messages.length }));
+      notify(id, (ctx) => ({
+        type: 'stopped', conversationId: id, removedIndex, text, attachments: attachmentsOf(ctx), messageCount: conversation.messages.length,
+      }));
       return;
     }
     const error = end.error instanceof LlmError
@@ -203,7 +271,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       : { kind: 'internal', message: end.error?.message ?? String(end.error) };
     if (!(end.error instanceof LlmError)) console.error(`Chat: request of ${id} failed:`, end.error);
     notify(id, (ctx) => ({
-      type: 'error', conversationId: id, removedIndex, text, messageCount: conversation.messages.length,
+      type: 'error', conversationId: id, removedIndex, text, attachments: attachmentsOf(ctx), messageCount: conversation.messages.length,
       html: String(renderError(ctx, error)),
     }));
   }
@@ -212,14 +280,15 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
    * Load a conversation for display (page or hello), first repairing an
    * interrupted request (see repairInterrupted). Runs under the conversation
    * lock so it never sees a message stored by send() before its job starts.
-   * @returns {Promise<{conversation, removedText: string|null}|null>}
+   * @returns {Promise<{conversation, removedText: string|null, removedAttachments: Array}|null>}
+   *   removedAttachments: metas back in the pending area
    */
   function loadForDisplay(id) {
     return withLock(id, async () => {
       const conversation = await storage.getConversation(id);
       if (!conversation) return null;
-      const removedText = await repairInterrupted(storage, jobs, conversation);
-      return { conversation, removedText };
+      const removed = await repairInterrupted(storage, jobs, conversation);
+      return { conversation, removedText: removed?.text ?? null, removedAttachments: removed?.attachments ?? [] };
     });
   }
 
@@ -298,7 +367,10 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       systemPrompt: structuredClone(original.systemPrompt ?? null),
       messages: structuredClone(original.messages.slice(0, index + 1)),
     };
-    await withLock(conversation.id, () => storage.saveConversation(conversation));
+    await withLock(conversation.id, async () => {
+      await storage.copyAttachments(original.id, conversation.id, attachmentIds(conversation.messages));
+      await storage.saveConversation(conversation);
+    });
     return { conversation };
   }
 
@@ -312,6 +384,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     jobs.stop(conversationId);
     return withLock(conversationId, async () => {
       const existed = await storage.deleteConversation(conversationId);
+      await storage.deleteAttachments(conversationId);
       if (!existed) throw new ChatError('not_found');
       notify(conversationId, () => ({ type: 'deleted', conversationId }));
     });

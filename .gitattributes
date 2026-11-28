@@ -1,0 +1,4 @@
+# Sample attachments (mock/fixtures): never convert line endings.
+*.pdf binary
+*.png binary
+*.wav binary

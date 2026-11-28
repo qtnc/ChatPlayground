@@ -123,3 +123,12 @@ test('static files are served', async () => {
     assert.match(res.headers.get('content-type'), type);
   }
 });
+
+test('static files are revalidated on every load (no stale app.js)', async () => {
+  for (const file of ['/app.js', '/styles.css']) {
+    const res = await fetch(base + file);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
+    assert.ok(res.headers.get('etag'));
+  }
+});

@@ -24,6 +24,9 @@
 //   #empty        empty content
 //   #length       finish_reason "length"
 //   #buttons      answer ending with a suggested replies block (```buttons)
+//   #attachments  answer listing the content parts of the last user message
+//                 (attached files: text, image_url, file, input_audio,
+//                 video_url), with their sizes
 //   #strict       strict provider (like Groq): a top-level property outside
 //                 the standard Chat Completions set (session_id, reasoning…)
 //                 is rejected with HTTP 400, body copied from a real Groq
@@ -121,6 +124,39 @@ function textOf(content) {
   return '';
 }
 
+/** Bytes of a base64 string or of a base64 data: URL. */
+function base64Bytes(value) {
+  const data = typeof value === 'string' ? value.replace(/^data:[^,]*,/, '') : '';
+  return Buffer.from(data, 'base64').length;
+}
+
+const mediaType = (url) => (typeof url === 'string' ? /^data:([^;,]+)/.exec(url)?.[1] ?? 'url' : '?');
+
+/** Markdown list describing the content parts of a message (#attachments). */
+function describeParts(content) {
+  if (!Array.isArray(content)) return 'Received a plain text message (no content parts).';
+  const lines = content.map((part, i) => {
+    switch (part?.type) {
+      case 'text': {
+        const first = String(part.text ?? '').split(String.fromCharCode(10))[0];
+        return `${i + 1}. text: ${String(part.text ?? '').length} characters, first line: "${first.slice(0, 60)}"`;
+      }
+      case 'image_url':
+        return `${i + 1}. image_url: ${mediaType(part.image_url?.url)}, ${base64Bytes(part.image_url?.url)} bytes`;
+      case 'file':
+        return `${i + 1}. file: ${part.file?.filename}, ${mediaType(part.file?.file_data)}, ${base64Bytes(part.file?.file_data)} bytes`;
+      case 'input_audio':
+        return `${i + 1}. input_audio: format ${part.input_audio?.format}, ${base64Bytes(part.input_audio?.data)} bytes`;
+      case 'video_url':
+        return `${i + 1}. video_url: ${mediaType(part.video_url?.url)}, ${base64Bytes(part.video_url?.url)} bytes`;
+      default:
+        return `${i + 1}. unknown part type: ${part?.type}`;
+    }
+  });
+  const nl = String.fromCharCode(10);
+  return `Received ${content.length} content part${content.length === 1 ? '' : 's'}:${nl}${nl}${lines.join(nl)}${nl}`;
+}
+
 function isFree(model) {
   return model === 'openrouter/free' || model.endsWith(':free');
 }
@@ -147,6 +183,7 @@ export function createMockServer({ delay = 800, slow = 15000, strict = false, ve
 What next?
 
 ${BUTTONS_BLOCK}`;
+    if (keywords.has('#attachments')) content = describeParts(userMessages.at(-1)?.content);
     if (keywords.has('#empty')) content = '';
 
     const wantsReasoning = keywords.has('#reasoning') || (body.reasoning && body.reasoning.effort !== 'none' && body.reasoning.enabled !== false);

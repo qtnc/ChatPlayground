@@ -18,6 +18,7 @@ import {
   systemPromptArea, systemPromptList, systemPromptPageBody, systemPromptForm, systemPromptDeleteForm,
 } from './views/system-prompts.js';
 import { isModified, parseSystemPromptForm } from './system-prompts.js';
+import { cleanFileName, detectKind, clientAttachment, formatSize } from './attachments.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
@@ -45,6 +46,17 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   const messagesPerPage = config.messagesPerPage ?? DEFAULT_MESSAGES_PER_PAGE;
   const clientConfig = { focusOnAnswer: config.focusOnAnswer ?? 'auto' };
   const display = { ...displayOptions(config), perPage: messagesPerPage };
+  const maxAttachmentSize = config.maxAttachmentSize ?? 5 * 1024 * 1024;
+  const maxAttachments = config.maxAttachments ?? 10;
+
+  /** Options of the file field (limits, modalities of the selected model). */
+  function attachmentsOptions(req, settings, initial = []) {
+    const model = models.peek(settings?.model ?? config.defaultModel);
+    return {
+      maxCount: maxAttachments, maxSize: maxAttachmentSize, modalities: model?.inputModalities ?? [],
+      initial: initial.map((meta) => clientAttachment(req, meta)),
+    };
+  }
 
   /**
    * Sidebar showing the list page ?cpage=N.
@@ -127,9 +139,12 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
 
   router.get('/', async (req, res) => {
     const title = req.t('conversation.new');
-    const model = await promptLinesFor(req, null, await newConversationSettings());
+    const settings = await newConversationSettings();
+    const model = await promptLinesFor(req, null, settings);
     send(req, res, 200, {
-      title, body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model }), sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
+      title,
+      body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model, attachments: attachmentsOptions(req, settings) }),
+      sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
     });
   });
 
@@ -138,7 +153,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     // back into the prompt.
     const loaded = chat
       ? await chat.loadForDisplay(req.params.id)
-      : { conversation: await storage.getConversation(req.params.id), removedText: null };
+      : { conversation: await storage.getConversation(req.params.id), removedText: null, removedAttachments: [] };
     const conversation = loaded?.conversation;
     if (!conversation) return sendNotFound(req, res, 'conversation');
     const title = conversationTitle(req, conversation);
@@ -155,6 +170,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       display,
       pending: jobs?.isPending(conversation.id) ?? false,
       promptText: loaded.removedText ?? '',
+      attachments: attachmentsOptions(req, conversation.settings, loaded.removedAttachments ?? []),
       modelLine: await promptLinesFor(req, conversation.id, conversation.settings),
       totals: conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models) }),
     });
@@ -263,6 +279,63 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     }
   });
 
+  // ---- Attachments. POST /attachments: raw file body, name in the
+  // X-File-Name header (URI-encoded), type in Content-Type; the file waits
+  // in the pending area until a message is sent with it. Reply (JSON):
+  // clientAttachment() or {error: too_large | empty, maxSize (text)}.
+  // DELETE /attachments/:id removes a pending upload ("Remove" button).
+  // GET /attachments/:conversationId/:id downloads a sent file.
+
+  const rawBody = express.raw({ type: () => true, limit: maxAttachmentSize });
+
+  router.post('/attachments', (req, res, next) => {
+    rawBody(req, res, async (err) => {
+      try {
+        if (err) {
+          if (err.type === 'entity.too.large' || err.status === 413) {
+            return res.status(413).json({ error: 'too_large', maxSize: formatSize(req, maxAttachmentSize) });
+          }
+          return res.status(400).json({ error: 'invalid_request' });
+        }
+        const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (data.length === 0) return res.status(400).json({ error: 'empty' });
+        let name = '';
+        try { name = decodeURIComponent(req.get('X-File-Name') ?? ''); } catch { name = ''; }
+        name = cleanFileName(name);
+        const { kind, type } = detectKind({ name, type: req.get('Content-Type'), data });
+        const meta = await storage.saveAttachment({ name, type, kind, data });
+        res.status(201).json(clientAttachment(req, meta));
+      } catch (error) {
+        next(error);
+      }
+    });
+  });
+
+  router.delete('/attachments/:id', async (req, res) => {
+    const existed = await storage.deletePendingAttachment(req.params.id);
+    res.status(existed ? 200 : 404).json(existed ? { ok: true } : { error: 'not_found' });
+  });
+
+  // Raster images are shown inline (thumbnails in messages); anything else
+  // is downloaded, never rendered by the browser on this origin.
+  const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+  router.get('/attachments/:cid/:id', async (req, res) => {
+    const { cid, id } = req.params;
+    const meta = isValidId(cid) && isValidId(id) ? await storage.getAttachment(cid, id) : null;
+    const data = meta ? await storage.getAttachmentData(cid, id) : null;
+    if (!data) return sendNotFound(req, res, 'page');
+    const inline = INLINE_TYPES.has(meta.type);
+    res.set({
+      'Content-Type': inline ? meta.type : (meta.type || 'application/octet-stream'),
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'private, max-age=86400',
+    });
+    res.send(data);
+  });
+
   // Language menu links: store the choice in a cookie, go back to the page.
   // A GET with a side effect, acceptable for a display preference (links
   // work everywhere, no form needed).
@@ -312,14 +385,14 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     try {
       // The parameters in effect depend on the model: their summary is pushed too.
       settings = await chat.updateSettings(target.conversationId, { model: id }, (ctx, pushed) => ({
-        modelName, parametersSummary: parametersSummary(ctx, pushed, model),
+        modelName, parametersSummary: parametersSummary(ctx, pushed, model), inputModalities: model?.inputModalities ?? [],
       }));
     } catch (err) {
       if (!(err instanceof ChatError)) throw err;
       return json ? res.status(err.code === 'not_found' ? 404 : 400).json({ error: err.code }) : sendNotFound(req, res, 'conversation');
     }
     if (!json) return res.redirect(303, safeReturnUrl(req.body?.return));
-    res.json({ ok: true, model: id, modelName, parametersSummary: parametersSummary(req, settings, model) });
+    res.json({ ok: true, model: id, modelName, parametersSummary: parametersSummary(req, settings, model), inputModalities: model?.inputModalities ?? [] });
   }
 
   router.get('/model', modelPage);

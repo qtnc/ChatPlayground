@@ -14,13 +14,15 @@
 //                               does not exist (the socket is then not
 //                               subscribed to anything)
 //   send {conversationId|null,  accepted {conversationId, created, url, title,
-//         text}                           documentTitle, sidebarItem (html,
+//         text, attachments}              documentTitle, sidebarItem (html,
 //                                         when created), index, messageCount,
 //                                         html (user message)}
 //                               the socket is subscribed to the conversation;
 //                               other subscribers get the same data pushed as
 //                               userMessage. fail: not_found | busy | too_long
-//                               | invalid_request
+//                               | invalid_request | too_many_attachments |
+//                               attachment_not_found | unsupported_attachment
+//                               (attachments: ids of uploads, POST /attachments)
 //   stop {conversationId}       stopping {stopped: boolean}
 //   messages {conversationId,   messages {messageCount, items: [{index, role,
 //             from}]                      html}} (catching up)
@@ -35,11 +37,13 @@
 // Pushed to every subscriber of a conversation (see chat.js):
 //   userMessage {conversationId, index, messageCount, html}
 //   answer  {conversationId, index, messageCount, html}
-//   stopped {conversationId, removedIndex, text, messageCount}
-//   error   {conversationId, removedIndex, text, messageCount, html}
+//   stopped {conversationId, removedIndex, text, attachments, messageCount}
+//   error   {conversationId, removedIndex, text, attachments, messageCount, html}
+//           (attachments: files of the removed message, back in pending)
 //   renamed {conversationId, title, documentTitle, optionsLabel}
 //   deleted {conversationId}
-//   settings {conversationId, settings, modelName, parametersSummary}
+//   settings {conversationId, settings, modelName, parametersSummary,
+//            inputModalities (on a model change)}
 //   systemPrompt {conversationId} (its system prompt changed: pages re-fetch
 //                the line near the prompt)
 // (renamed/deleted/settings/systemPrompt come from the HTTP routes)
@@ -180,7 +184,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
     send: async (socket, msg) => {
       let result;
       try {
-        result = await chat.send({ conversationId: msg.conversationId ?? null, text: msg.text });
+        result = await chat.send({ conversationId: msg.conversationId ?? null, text: msg.text, attachments: msg.attachments ?? [] });
       } catch (err) {
         chatFail(socket, msg, err);
         return;

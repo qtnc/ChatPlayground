@@ -20,6 +20,23 @@
 //                                            system prompt was ever stored
 //                                            -> true if written
 //
+//   Attachments {id, name, type, size, kind, createdAt}: files kept apart
+//   from the conversation JSON. Uploads wait in a pending area (conversation
+//   null) until a message is sent with them.
+//   saveAttachment({name, type, kind, data: Buffer}) -> meta (pending)
+//   getAttachment(conversationId|null, id)   -> meta | null
+//   getAttachmentData(conversationId|null, id) -> Buffer | null
+//   claimAttachments(conversationId, ids)    pending -> conversation, -> metas
+//                                            (StorageError if one is unknown)
+//   releaseAttachments(conversationId, ids)  conversation -> pending (stop,
+//                                            error), -> metas
+//   deletePendingAttachment(id)              -> true if it existed
+//   copyAttachments(fromId, toId, ids)       (branch) missing files skipped
+//   deleteAttachments(conversationId)        all files of a conversation
+//   cleanAttachments({pendingMaxAgeMs})      remove old pending uploads and
+//                                            files of unknown conversations
+//                                            -> number removed
+//
 //   Misc
 //   getLastSettings() / saveLastSettings(settings)   settings for new conversations
 //   getModelsCache() / saveModelsCache(data)          raw /models response + fetch date

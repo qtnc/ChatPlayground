@@ -241,3 +241,19 @@ accessibility checks". Run them only when the user asks.
   effort is offered only from OpenRouter-style `supported_parameters`.
 - Cost: `usage.cost` when returned, otherwise computed from the model
   prices (`tokenPricing(model)` passed by chat.js); unknown otherwise.
+- Attachments (step 20): files kept apart from the conversation JSON,
+  through the storage interface (`attachments/pending/` until sent, then
+  `attachments/<conversation>/`). Upload on selection (`POST
+  /attachments`, raw body, name in `X-File-Name`), ids sent with `send`;
+  the stored user message keeps `content` as text plus `attachments:
+  [{id, name, type, size, kind}]`; content parts are built only in
+  `buildRequestBody()` (`files` map) and re-sent every turn. Kinds:
+  text (fenced text part, any model), image, file (PDF, Office…), audio,
+  video; checked against the model's `inputModalities` (empty = unknown
+  = all accepted) on the client (mark + refusal) and the server.
+  Stop / error / interrupted: files go back to pending and to the list
+  near the prompt. Branch copies them; deleting a conversation deletes
+  them; orphans cleaned at startup. Downloads: raster images inline,
+  everything else as `attachment` (nosniff, CSP sandbox). Images in
+  messages: `alt` = file name. A suggested reply is sent without the
+  attached files. The file field is JS only (like sending).
