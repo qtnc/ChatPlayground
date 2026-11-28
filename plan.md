@@ -34,8 +34,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 
 ## Current status
 
-- **All planned steps done** (Step 16 skipped, see its section). Next:
-  nothing scheduled; see "Later / optional", or user reports.
+- **Next: Step 18 (code blocks)**, then 19 (branch), 20 (file
+  attachments), added on 2026-11-28 at the user's request; plan to be
+  validated by the user before implementation. Step 16 skipped.
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -735,6 +736,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   downloaded from gnu.org; copyright "QuentinC" (git user name);
   package.json `license`, `homepage`, `repository`, `bugs`; README uses
   the GitHub URL https://github.com/qtnc/ChatPlayground.
+- 2026-11-28 — Planning: steps 18 (code blocks), 19 (branch a
+  conversation), 20 (file attachments, any kind, 5 MB configurable)
+  added at the user's request; "File upload" removed from "Later".
 
 ---
 
@@ -1194,6 +1198,119 @@ Packaging (second part):
 **Done when**: the options are tested (unit tests), and a fresh clone can
 be installed and started by following the README.
 
+### Step 18 — Code blocks
+
+User request (2026-11-28): show the language of a code block and a button
+to copy it to the clipboard.
+- [ ] markdown-it `fence` and `code_block` rules (all rendered Markdown:
+      user and assistant messages, reasoning) wrap the `<pre>` in
+      `<div class="code-block">` with a header placed **before** the code:
+      a visible label "Code python" (first word of the info string, as
+      written and escaped; "Code" when none) and a "Copy" button whose
+      accessible name includes the language ("Copy python code").
+- [ ] The button is shown only with JavaScript (same `js` class switch as
+      the suggested replies); app.js copies the `<code>` text content and
+      announces "Code copied" (or the failure) through `announce()`.
+- [ ] ```` ```buttons ```` blocks keep their behaviour (the source code
+      block kept for pages without JS also gets the header).
+- [ ] Strings in both locales; unit tests of the rendered HTML (with and
+      without language, escaping of a hostile info string).
+
+**Done when**: with the mock (`#code`-style keyword or a fenced block in a
+user message) code blocks show their label and the button copies exactly
+the code; tests pass.
+
+### Step 19 — Branch a conversation
+
+User request (2026-11-28): in the message options, create a branch /
+duplicate the conversation from a message.
+- [ ] In "Details of message N": a button "Create a branch from message
+      N", in a small POST form (`POST /c/<id>/branch`, hidden `index`),
+      so it works without JavaScript.
+- [ ] Server (`chat.js`): new conversation (new UUID, so a new session
+      id) holding a deep copy of messages 1..N, the settings and the system
+      prompt snapshot; title = original title + localised " (branch)"
+      (user agreed; can be renamed); `createdAt`/`updatedAt` = now (top of
+      the list). The original conversation is unchanged, even with a
+      pending job (only stored messages are copied).
+- [ ] Redirect to the new conversation (last page). With JS, app.js sets
+      the sessionStorage flash "Branch created: «title»" before the form
+      submits normally.
+- [ ] Branching from a **user** message: the copy ends with a user message
+      without answer, so the existing rule applies (removed on display, its
+      text put back in the textarea): this is the way to "edit and resend".
+      Document it in the README.
+- [ ] Invalid index / unknown conversation: 404 / 400 page. Tests
+      (chat.test.js, pages.test.js).
+
+**Done when**: branching at an assistant message and at a user message
+gives the expected messages in the new conversation, the original is
+unchanged, the sidebar lists the branch first; tests pass.
+
+### Step 20 — File attachments
+
+User request (2026-11-28): attach any kind of file to the prompt (text,
+images, PDF, Word/Excel, audio, video…), according to what the model
+supports. Limit: 5 MB per file, server option.
+
+Request format (OpenAI-compatible content parts, as accepted by
+OpenRouter; the user message `content` becomes an array when it has
+attachments):
+- text files (`text/*`, JSON, XML, source code… or any valid UTF-8 without
+  NUL bytes): a `text` part "File: name" + fenced content, so every text
+  model can read it;
+- images: `image_url` with a `data:` URL (modality `image`);
+- PDF and other documents (Word, Excel…): `file` part
+  `{filename, file_data: data URL}` (modality `file`). Few providers read
+  Office formats natively: if rejected, the provider error is displayed
+  as usual (server-side text extraction possible later, not planned:
+  it would add dependencies);
+- audio: `input_audio` `{data, format}` (modality `audio`);
+- video: `video_url` with a `data:` URL (modality `video`).
+
+Tasks:
+- [ ] Config: `maxAttachmentSize` (default 5 MB) and `maxAttachments` per
+      message (default 10), in `DEFAULTS`, validation, `config.example.json`.
+- [ ] Storage interface: attachments as separate files (not inside the
+      conversation JSON), e.g. `saveAttachment`, `getAttachment`,
+      `deleteAttachments(conversationId)`, `copyAttachments` (branch).
+      Uploads before the first message go to a pending area; orphans older
+      than a day are removed at startup.
+- [ ] Upload: `POST /attachments` with the raw file body (`express.raw`
+      limited to `maxAttachmentSize`, name in a header), returns
+      `{id, name, type, size, kind}`; errors (too big, too many) shown
+      next to the file field. Done on selection, so errors come at once.
+- [ ] UI (JS only, like sending): native `<input type="file" multiple>`
+      with a visible label near the prompt, then a list "Attached files
+      (N)": name, type, size, a "Remove «name»" button each; announcements
+      through `announce()`. Files whose kind the selected model does not
+      accept (from `input_modalities`; unknown modalities = allowed) are
+      marked in the list and sending is refused with an explanation;
+      changing the model re-checks.
+- [ ] `send` carries attachment ids; the stored user message gets
+      `attachments: [{id, name, type, size, kind}]`; content parts are
+      built in `buildRequestBody()` from stored files on every request
+      (attachments are re-sent each turn, like the text: noted in the
+      README, cost).
+- [ ] Display in the user message: list of attached files (download link
+      `GET /attachments/<conversation>/<id>`, size), images shown small
+      with `alt` = file name. Copy button unchanged (text only).
+- [ ] Stop / error / interrupted request: the attachments go back to the
+      list next to the textarea with the text.
+- [ ] Deleting a conversation deletes its attachments; branching (step
+      19) copies them.
+- [ ] Mock: content arrays accepted; keyword `#attachments` answers with a
+      summary of the received parts; a mock model with image, file, audio
+      and video modalities; small sample files in `mock/fixtures/`.
+- [ ] Tests: storage, upload limits, request body per kind, modality
+      check, display.
+
+**Done when**: with the mock, a text file, an image, a PDF and an audio
+file can be attached, removed, sent, displayed and downloaded; a too big
+file and an unsupported kind are refused with a clear message; tests pass.
+One short real request with an image on a free vision model, only if the
+user agrees.
+
 ### On-demand accessibility checks (run only when the user asks)
 
 Run with the mock (`mock` + `app-mock` launch configurations) in the
@@ -1231,7 +1348,6 @@ usual rules (no hack for one screen reader that degrades another).
    on fields with errors.
 
 ### Later / optional (not scheduled)
-- File upload (text files inline, images as data URLs for vision models).
 - Automatic title via an LLM request (model + system prompt configurable server-side).
 - Model sorting by price, filtering by modality.
 - Authentication / multi-user (default server key, optional per-user key).
