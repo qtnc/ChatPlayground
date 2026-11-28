@@ -763,6 +763,18 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   gives "title (branch) (branch)": accepted, can be renamed. Note: the
   `app-mock` launch configuration runs `start:mock` (no watch): restart
   it after server changes. Tests 142/142; checked in the browser pane.
+- 2026-11-28 — Adjustment (user request, before step 20): when a sent
+  message belongs to another page than the displayed one (it opens a new
+  page, or an older page is displayed), app.js goes to that page at once
+  instead of showing the "New messages on page N" link; the request goes
+  on (pending state rendered by the server). Flash "Message sent…"; the
+  focus goes back to the prompt or the stop button if one of them had it,
+  else to the message heading (sessionStorage key
+  `chatplayground.focus`). No #fragment in the URL: Chrome moves the
+  focus to a focusable fragment target. Answers never change page (with
+  an even messagesPerPage they always land on the page of their
+  question; otherwise the notice link is still shown). Checked in the
+  browser pane with the mock (21st message, and sending from page 1).
 
 ---
 

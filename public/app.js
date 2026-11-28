@@ -510,6 +510,17 @@
         const reply = await connection.request('send', { conversationId, text });
         if (prompt.value === text) prompt.value = '';
         if (reply.created) adoptConversation(reply);
+        if (pageOf(reply.index) !== page) {
+          // The message opens a new page (or this is an older page): go to
+          // the page holding it, the request goes on. Focus is put back on
+          // the same control (prompt or stop button), else on the message.
+          setFlash(t('messageSent'));
+          const active = document.activeElement;
+          setPendingFocus(active?.id && (active === prompt || active === stopButton) ? active.id : `message-${reply.index}-heading`);
+          // No #fragment: the browser would move the focus to its target.
+          window.location.href = withCpage(`/c/${conversationId}?page=${pageOf(reply.index)}`);
+          return;
+        }
         setMessageCount(Math.max(messageCount, reply.messageCount));
         insertMessage(reply.index, reply.html);
         announce(t('messageSent'));
@@ -704,6 +715,23 @@
     } catch { /* storage unavailable */ }
     // Delayed so the screen reader has started reading the new page.
     if (text) setTimeout(() => announce(text), 500);
+  }
+
+  const FOCUS_KEY = 'chatplayground.focus';
+
+  /** Id of the element to focus on the next page (e.g. after sending moved to a new page). */
+  function setPendingFocus(id) {
+    try { sessionStorage.setItem(FOCUS_KEY, id); } catch { /* storage unavailable */ }
+  }
+
+  function restorePendingFocus() {
+    let id = null;
+    try {
+      id = sessionStorage.getItem(FOCUS_KEY);
+      sessionStorage.removeItem(FOCUS_KEY);
+    } catch { /* storage unavailable */ }
+    const el = id ? document.getElementById(id) : null;
+    if (el && !el.hidden) el.focus();
   }
 
   /** POST form fields to a URL asking for JSON; resolves with the reply. */
@@ -1370,6 +1398,7 @@
   if (main) setupModelChoice(main, connection);
   setupParameters();
   setupSystemPrompts(main, connection);
+  restorePendingFocus();
   announceFlash();
 
   window.ChatPlayground = { t, announce, connection };

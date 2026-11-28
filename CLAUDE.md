@@ -127,7 +127,10 @@ accessibility checks". Run them only when the user asks.
   `auto` focuses the answer H2 (`tabindex="-1"`) unless focus is in the
   prompt textarea or in an open dialog.
 - Pagination counts user and assistant messages separately (20 = 10 exchanges);
-  a conversation opens on its last page.
+  a conversation opens on its last page. Sending a message that belongs
+  to another page (new page, or an older page displayed) goes to that
+  page at once (flash + focus restored on prompt / stop button); an
+  answer never changes the page (notice link only).
 - Model actually used shown with token/cost stats, per message and in totals.
 - Storage: flat JSON files behind a storage module (SQLite possible later).
 - All UI strings in `locales/*.json` (en, fr); no hard-coded UI text.
