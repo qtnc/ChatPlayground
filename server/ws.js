@@ -28,6 +28,9 @@
 //     page, cpage}                pagination markup of that page (top/bottom
 //                                 of the messages, "" for a single page),
 //                                 when the number of pages changed
+//   totals {conversationId}     totals {summary, html, empty}: conversation
+//                                 totals (summary text, #totals-content
+//                                 markup), after an answer or a model change
 //
 // Pushed to every subscriber of a conversation (see chat.js):
 //   userMessage {conversationId, index, messageCount, html}
@@ -50,6 +53,8 @@ import { createChat, ChatError } from './chat.js';
 import { renderMessageAt, displayOptions } from './views/messages.js';
 import { layoutTitle, sidebarItem } from './views/layout.js';
 import { messagePagination } from './views/pages.js';
+import { totalsSummary, totalsContent } from './views/totals.js';
+import { conversationTotals, contextLengthFor } from './totals.js';
 import { createI18n, parseCookies, detectLocale, detectFormatLocale, LANG_COOKIE } from './i18n.js';
 
 export const WS_PATH = '/ws';
@@ -70,9 +75,11 @@ function send(socket, message) {
  * @param {object} [deps.chat] chat instance (created here if absent; index.js
  *   creates it first because the HTTP routes use it too)
  * @param {object} [deps.i18n]
+ * @param {{peek(id): object|null}} [deps.models] models in memory (context
+ *   length for the totals)
  * @returns {{wss, chat, publish(conversationId, message): number, subscriberCount(conversationId): number, close()}}
  */
-export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, chat: givenChat = null, i18n = createI18n() } = {}) {
+export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, chat: givenChat = null, i18n = createI18n(), models = null } = {}) {
   const wss = new WebSocketServer({ server: httpServer, path: WS_PATH, maxPayload: MAX_PAYLOAD_BYTES });
   const display = displayOptions(config);
   // ws re-emits the HTTP server's errors (e.g. EADDRINUSE); they are reported
@@ -237,6 +244,25 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
       const cpage = Number.isInteger(msg.cpage) && msg.cpage > 1 ? msg.cpage : 1;
       const render = (position) => String(messagePagination(socket.ctx, p, { conversationId: conversation.id, cpage, position }));
       send(socket, { type: 'pagination', id: msg.id, pageCount: p.pageCount, top: render('top'), bottom: render('bottom') });
+    },
+
+    totals: async (socket, msg) => {
+      if (typeof msg.conversationId !== 'string') {
+        send(socket, { type: 'fail', id: msg.id, error: 'invalid_request' });
+        return;
+      }
+      const conversation = await storage.getConversation(msg.conversationId);
+      if (!conversation) {
+        send(socket, { type: 'fail', id: msg.id, error: 'not_found' });
+        return;
+      }
+      const totals = conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models) });
+      const empty = totals.answers === 0;
+      send(socket, {
+        type: 'totals', id: msg.id, empty,
+        summary: empty ? '' : totalsSummary(socket.ctx, totals),
+        html: empty ? '' : String(totalsContent(socket.ctx, totals)),
+      });
     },
   };
 

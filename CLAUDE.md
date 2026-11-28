@@ -198,3 +198,10 @@ decisions here, propose a commit).
   JavaScript, CSS switch on the `js` class); "Label | text" buttons
   include the sent text in their visible name. Clicking sends like the
   send button.
+- Conversation totals: computed from stored messages (`server/totals.js`),
+  never stored. Shown at the end of `#prompt-options` as a collapsed
+  `<details>` "Totals: N answers, cost, context P %" (hidden without
+  answers); refreshed by the `totals` ws request after an answer or a
+  settings change. Context = last answer's prompt + completion tokens
+  against the selected model's context length (else the last answer's
+  model).

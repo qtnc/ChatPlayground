@@ -2,6 +2,7 @@
 
 import express from 'express';
 import { layout, sidebar, conversationTitle, layoutTitle, conversationOptionsLabel } from './views/layout.js';
+import { conversationTotals, contextLengthFor } from './totals.js';
 import { conversationBody, notFoundBody, errorBody, deleteConfirmBody, renameBody } from './views/pages.js';
 import { LANG_COOKIE } from './i18n.js';
 import { paginate } from './pagination.js';
@@ -155,6 +156,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       pending: jobs?.isPending(conversation.id) ?? false,
       promptText: loaded.removedText ?? '',
       modelLine: await promptLinesFor(req, conversation.id, conversation.settings),
+      totals: conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models) }),
     });
     send(req, res, 200, {
       title, body, sidebar: side.html, hasPrompt: true, conversationId: conversation.id,

@@ -337,6 +337,40 @@
       if (Math.max(1, Math.ceil(messageCount / perPage)) !== pageCount) refreshPagination();
     }
 
+    // Conversation totals (#conversation-totals, rendered by the server):
+    // re-fetched after an answer or a settings change (the context length
+    // depends on the model). The <details> element is kept (open state and
+    // focus on its summary), only its texts are replaced.
+    let totalsRequest = null;
+    let totalsAgain = false;
+    async function refreshTotals() {
+      const container = document.getElementById('conversation-totals');
+      if (!container || !conversationId) return;
+      if (totalsRequest) {
+        totalsAgain = true; // one at a time; fetched again when it ends
+        return;
+      }
+      const id = conversationId;
+      try {
+        totalsRequest = connection.request('totals', { conversationId: id });
+        const reply = await totalsRequest;
+        if (id !== conversationId) return;
+        const summary = document.getElementById('totals-summary');
+        const content = document.getElementById('totals-content');
+        if (summary) summary.textContent = reply.summary;
+        if (content && !content.contains(document.activeElement)) content.innerHTML = reply.html;
+        container.hidden = reply.empty;
+      } catch {
+        return; // disconnected: the catch-up after reconnection calls it again
+      } finally {
+        totalsRequest = null;
+      }
+      if (totalsAgain) {
+        totalsAgain = false;
+        refreshTotals();
+      }
+    }
+
     /** Waiting state: stop button instead of send button; focus follows. */
     function setWaiting(on) {
       if (on === waiting) return;
@@ -531,6 +565,12 @@
       const target = insertMessage(msg.index, msg.html);
       announce(t('answerReceived'));
       focusAnswer(target);
+      refreshTotals();
+    });
+
+    // Model or parameters changed (this tab or another one).
+    connection.on('settings', (msg) => {
+      if (mine(msg)) refreshTotals();
     });
 
     connection.on('stopped', (msg) => {
@@ -571,6 +611,7 @@
             }
           }
           setMessageCount(reply.messageCount);
+          if (answered) refreshTotals();
         } catch {
           return; // connection lost again: the next hello retries
         }

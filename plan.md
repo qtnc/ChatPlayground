@@ -34,8 +34,8 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
 
 ## Current status
 
-- **Next step: Step 15 — Totals and context.**
-- Steps 1–14 done: server skeleton, config loader, WebSocket ping/pong,
+- **Next step: Step 16 — Accessibility review.**
+- Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
   mock stub server with real fixtures, i18n (en/fr) with language menu,
   HTML template helpers, JSON file storage, pagination helper, LLM client,
   job manager, page layout (landmarks, sidebar toggle, live region, CSS),
@@ -44,8 +44,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
   dates, stats and reasoning, message and conversation pagination,
   conversation rename / delete, models list and model choice, generation
   parameters (temperature, max tokens, reasoning effort), system prompts
-  (choice, CRUD, snapshot + "modified" notice, example prompt) and
-  suggested-reply buttons, tests (121 passing).
+  (choice, CRUD, snapshot + "modified" notice, example prompt),
+  suggested-reply buttons, conversation totals and context size, tests
+  (129 passing).
 
 ## Progress log
 
@@ -669,6 +670,41 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done.
     duplicate name error (focus on the field, error in its description);
     delete (focus on Cancel first, then "No system prompt"); the
     conversation kept its copy.
+- 2026-11-28 — Step 15 done. No real request used (mock only).
+  - `server/totals.js`: `conversationTotals(messages, {contextLength})` →
+    `{answers, promptTokens, completionTokens, cachedTokens,
+    cacheWriteTokens, reasoningTokens (null when no answer reported it),
+    cost (sum of known costs, `message.cost` else `usage.cost`),
+    costUnknown, models [{model, count}] (first use order), context
+    {tokens, limit, ratio} | null}`. Context = prompt + completion tokens
+    of the last answer reporting usage (else `total_tokens`).
+    `contextLengthFor(conversation, models)`: selected model's
+    `contextLength` (what the next request uses), else the model of the
+    last answer (e.g. the one chosen by a router).
+  - `server/views/totals.js`: `totalsBlock()` at the end of
+    `#prompt-options` (`conversationBody({totals})`):
+    `<div id="conversation-totals">` (hidden without answers) holding a
+    collapsed `<details>`, summary "Totals: <span id=totals-summary>3
+    answers, $0.0035, context 26 %</span>", content `#totals-content` =
+    list: answers, tokens (same wording as message stats), cost (unknown /
+    "at least … (some costs unknown)"), "Context of the last request: N
+    tokens of L (P %)" (or "context length unknown"), "Models used:"
+    nested list "model (N answers)". Percent: whole number from 10 %, else
+    2 significant digits (0.026 %).
+  - WebSocket request `totals {conversationId}` → `{summary, html, empty}`
+    (`setupWebSocket` got a `models` dependency). `app.js`
+    `refreshTotals()` after an answer, a catch-up with an answer, and a
+    `settings` push (model change changes the limit); only the summary
+    text and the content are replaced (details open state kept; content
+    not replaced while it holds the focus).
+  - Tests: `test/totals.test.js` (8 tests: sums, unknown values, context
+    length choice, en/fr/numberLocale texts, block markup and escaping,
+    pages, ws request, end to end with the mock agreeing with stored
+    usage and the reloaded page).
+  - Checked in the browser pane with the mock (French UI): totals appear
+    after the first answer, updated after the second one with the details
+    open, identical on reload, context percentage changes when switching to
+    a model with a smaller context (Pixtral 128 000).
 
 ---
 
@@ -1046,10 +1082,10 @@ conversations using it, and applying it updates the snapshot; with the mock
 labelled group and a click sends the expected text.
 
 ### Step 15 — Totals and context
-- [ ] Conversation totals: tokens in / out / cached / reasoning, total cost,
+- [x] Conversation totals: tokens in / out / cached / reasoning, total cost,
       models used.
-- [ ] Context size: last request's prompt + completion tokens / model context length.
-- [ ] Computed from stored usage, so kept when reopening the conversation.
+- [x] Context size: last request's prompt + completion tokens / model context length.
+- [x] Computed from stored usage, so kept when reopening the conversation.
 
 **Done when**: totals are correct (unit test) and displayed after each answer
 and on reload.

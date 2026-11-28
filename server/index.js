@@ -51,7 +51,7 @@ async function main() {
   let ws = null;
   const chat = createChat({ config, storage, jobs, llm, models, notify: (...args) => ws?.publish(...args) });
   const server = http.createServer(createApp({ config, storage, jobs, chat, models }));
-  ws = setupWebSocket(server, { config, storage, jobs, chat });
+  ws = setupWebSocket(server, { config, storage, jobs, chat, models });
 
   // Clean shutdown: pending requests are stopped so their unanswered user
   // messages are removed, as with the stop button.

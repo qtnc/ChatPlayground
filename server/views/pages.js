@@ -3,6 +3,7 @@
 import { html } from './html.js';
 import { renderMessages } from './messages.js';
 import { renderPagination, buildUrl } from './pagination.js';
+import { totalsBlock } from './totals.js';
 
 /**
  * Pagination of the messages, rendered above ("top") and below ("bottom")
@@ -40,9 +41,11 @@ export function messagePagination(ctx, p, { conversationId, cpage = 1, position 
  * @param {*} [options.modelLine] lines after the prompt form (outside it, so
  *   they may hold forms): current model, generation parameters, system
  *   prompt (links opening their dialogs)
+ * @param {object|null} [options.totals] conversationTotals() result (block
+ *   at the end of the prompt options, hidden without answers)
  */
 export function conversationBody(req, {
-  title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1, modelLine = '',
+  title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1, modelLine = '', totals = null,
 }) {
   const p = pagination ?? { page: 1, pageCount: 1, perPage: 20, total: 0, start: 0, end: 0 };
   const nav = (position) => messagePagination(req, p, { conversationId, cpage, position });
@@ -65,6 +68,7 @@ ${promptText}</textarea>
 </form>
 <div id="prompt-options" class="prompt-options">
 ${modelLine}
+${totalsBlock(req, totals)}
 </div>`;
 }
 

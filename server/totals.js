@@ -1,0 +1,90 @@
+// Conversation totals, computed from the stored messages (so they are the
+// same live and after reloading the page): tokens, cost, models used, and
+// the context size of the last request.
+
+import { normalizeUsage } from './llm.js';
+
+const TOKEN_FIELDS = ['promptTokens', 'completionTokens', 'cachedTokens', 'cacheWriteTokens', 'reasoningTokens'];
+
+/**
+ * @param {Array} messages stored messages of a conversation
+ * @param {object} [options]
+ * @param {number|null} [options.contextLength] context length of the model
+ *   (tokens), or null when unknown
+ * @returns {{
+ *   answers: number,
+ *   promptTokens: number|null, completionTokens: number|null,
+ *   cachedTokens: number|null, cacheWriteTokens: number|null,
+ *   reasoningTokens: number|null,
+ *   cost: number|null, costUnknown: number,
+ *   models: Array<{model: string, count: number}>,
+ *   context: {tokens: number, limit: number|null, ratio: number|null}|null,
+ * }}
+ *   Token sums are null when no answer reported that value. cost is the sum
+ *   of known costs (null if none is known); costUnknown counts the answers
+ *   without a cost. models: in order of first use. context: prompt +
+ *   completion tokens of the last answer reporting usage (what the next
+ *   request starts from), compared with contextLength.
+ */
+export function conversationTotals(messages, { contextLength = null } = {}) {
+  const totals = {
+    answers: 0,
+    promptTokens: null,
+    completionTokens: null,
+    cachedTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+    cost: null,
+    costUnknown: 0,
+    models: [],
+    context: null,
+  };
+  const byModel = new Map();
+  let last = null;
+  for (const message of messages ?? []) {
+    if (message?.role !== 'assistant') continue;
+    totals.answers++;
+    const u = normalizeUsage(message.usage);
+    if (u) {
+      for (const field of TOKEN_FIELDS) {
+        if (u[field] !== null) totals[field] = (totals[field] ?? 0) + u[field];
+      }
+      const tokens = u.promptTokens !== null || u.completionTokens !== null
+        ? (u.promptTokens ?? 0) + (u.completionTokens ?? 0)
+        : u.totalTokens;
+      if (tokens !== null) last = tokens;
+    }
+    const cost = typeof message.cost === 'number' && Number.isFinite(message.cost) ? message.cost : u?.cost ?? null;
+    if (cost === null) totals.costUnknown++;
+    else totals.cost = (totals.cost ?? 0) + cost;
+    if (typeof message.model === 'string' && message.model) {
+      const entry = byModel.get(message.model);
+      if (entry) entry.count++;
+      else {
+        const created = { model: message.model, count: 1 };
+        byModel.set(message.model, created);
+        totals.models.push(created);
+      }
+    }
+  }
+  if (last !== null) {
+    const limit = Number.isFinite(contextLength) && contextLength > 0 ? contextLength : null;
+    totals.context = { tokens: last, limit, ratio: limit ? last / limit : null };
+  }
+  return totals;
+}
+
+/**
+ * Context length to compare with: the selected model's (the next request
+ * uses it), else the one of the model that gave the last answer (e.g. the
+ * model actually chosen by a router).
+ * @param {object} conversation
+ * @param {{peek(id): object|null}|null} models
+ */
+export function contextLengthFor(conversation, models) {
+  if (!models) return null;
+  const selected = models.peek(conversation?.settings?.model)?.contextLength ?? null;
+  if (selected) return selected;
+  const lastModel = [...(conversation?.messages ?? [])].reverse().find((m) => m.role === 'assistant' && m.model)?.model;
+  return lastModel ? models.peek(lastModel)?.contextLength ?? null : null;
+}
