@@ -204,6 +204,11 @@ accessibility checks". Run them only when the user asks.
   `system-prompts.json` does not exist yet.
 - Lines near the prompt (model, parameters, system prompt) sit in
   `#prompt-options`, outside `#prompt-form` (they may hold forms).
+- Code blocks (fenced or indented, in message content and reasoning): a
+  header before the `<pre>` with a visible label "Code <lang>" (first
+  word of the info string, "Code" without one) and a copy button (JS
+  only; visible "Copy", accessible name "Copy <lang> code"), via the
+  `code` option of `renderMarkdown` (`codeOptions(ctx)`).
 - Suggested replies: ```buttons fenced blocks in assistant messages
   become a labelled group of buttons (code block kept for pages without
   JavaScript, CSS switch on the `js` class); "Label | text" buttons

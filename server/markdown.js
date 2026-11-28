@@ -12,6 +12,10 @@
 //   of buttons when the caller asks for it (assistant messages); the code
 //   block is kept next to it for pages without JavaScript (CSS shows one or
 //   the other according to the "js" class set by app.js).
+// - code blocks (fenced or indented): when the caller asks for it, a header
+//   is placed before the <pre>: a visible label with the language ("Code
+//   python", "Code" when none) and a copy button (shown by CSS only with
+//   JavaScript; app.js copies the text of the <code> element).
 
 import MarkdownIt from 'markdown-it';
 import { BUTTONS_FENCE } from './system-prompts.js';
@@ -36,6 +40,12 @@ export function parseSuggestedReplies(content) {
     if (replies.length >= MAX_SUGGESTED_REPLIES) break;
   }
   return replies;
+}
+
+/** Language of a fenced block: first word of its info string, or null. */
+export function codeLanguage(info) {
+  const lang = typeof info === 'string' ? info.trim().split(/\s+/)[0] : '';
+  return lang || null;
 }
 
 /** "h1" -> "h3" … capped at "h6". */
@@ -66,15 +76,31 @@ function createRenderer({ breaks }) {
     return defaultLinkOpen(tokens, idx, options, env, self);
   };
 
+  const esc = md.utils.escapeHtml;
+
+  // Header (label + copy button) before a rendered <pre>, if env.code asks for it.
+  const withCodeHeader = (pre, info, env) => {
+    const code = env?.code;
+    if (!code) return pre;
+    const lang = codeLanguage(info);
+    return `<div class="code-block">
+<div class="code-header"><span class="code-label">${esc(code.label(lang))}</span> <button type="button" class="code-copy-button" aria-label="${esc(code.copyLabel(lang))}">${esc(code.copyText)}</button></div>
+${pre}</div>
+`;
+  };
+
+  const defaultCodeBlock = md.renderer.rules.code_block;
+  md.renderer.rules.code_block = (tokens, idx, options, env, self) =>
+    withCodeHeader(defaultCodeBlock(tokens, idx, options, env, self), '', env);
+
   const defaultFence = md.renderer.rules.fence;
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
-    const code = defaultFence(tokens, idx, options, env, self);
+    const code = withCodeHeader(defaultFence(tokens, idx, options, env, self), token.info, env);
     const replies = env?.replies;
     if (!replies || token.info.trim().toLowerCase() !== BUTTONS_FENCE) return code;
     const list = parseSuggestedReplies(token.content);
     if (!list.length) return code;
-    const esc = md.utils.escapeHtml;
     env.replyGroups = (env.replyGroups ?? 0) + 1;
     const id = `${replies.idPrefix}-${env.replyGroups}`;
     const buttons = list.map(({ label, text }) => {
@@ -106,7 +132,10 @@ const withBreaks = createRenderer({ breaks: true });
  * @param {object} [options.replies] render ```buttons blocks as suggested
  *   replies: {idPrefix (unique in the page), groupLabel, sendsText(text) ->
  *   text added to a button whose label differs from what it sends}
+ * @param {object} [options.code] add a header to code blocks: {label(lang)
+ *   -> visible label, copyLabel(lang) -> accessible name of the copy
+ *   button, copyText: its visible text}; lang is null when not given
  */
-export function renderMarkdown(text, { breaks = false, replies = null } = {}) {
-  return (breaks ? withBreaks : standard).render(typeof text === 'string' ? text : '', { replies });
+export function renderMarkdown(text, { breaks = false, replies = null, code = null } = {}) {
+  return (breaks ? withBreaks : standard).render(typeof text === 'string' ? text : '', { replies, code });
 }

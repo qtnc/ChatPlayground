@@ -24,6 +24,7 @@ everyone.
 - Messages rendered from Markdown (server side, raw HTML disabled), with
   the reasoning in a collapsed section, a copy button, and per-message
   details: model, system prompt, tokens, cost, duration.
+- Code blocks show their language and a button copying the code.
 - Suggested replies: a ```` ```buttons ```` block in an answer becomes a
   group of buttons.
 - Conversation totals: answers, tokens, cost, context usage.

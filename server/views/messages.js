@@ -175,6 +175,15 @@ function repliesOptions(ctx, index) {
   };
 }
 
+/** Code block headers (language label + copy button): see markdown.js. */
+export function codeOptions(ctx) {
+  return {
+    label: (lang) => (lang ? ctx.t('code.label', { lang }) : ctx.t('code.labelNoLang')),
+    copyLabel: (lang) => (lang ? ctx.t('code.copyLabel', { lang }) : ctx.t('code.copyLabelNoLang')),
+    copyText: ctx.t('code.copy'),
+  };
+}
+
 /**
  * One message.
  * @param {object} ctx {t, locale, formatLocale}
@@ -202,9 +211,9 @@ export function renderMessage(ctx, message, index, { showReasoning = true, conti
   return html`<div class="message message-${role}${continued ? ' message-continued' : ''}" id="message-${index}" data-index="${index}" data-role="${role}" data-source="${text}"${continued ? html` tabindex="-1"` : ''}>
 ${heading}${reasoning ? html`<details class="reasoning">
 <summary>${ctx.t('message.reasoning')}</summary>
-<div class="reasoning-content markdown">${raw(renderMarkdown(reasoning))}</div>
+<div class="reasoning-content markdown">${raw(renderMarkdown(reasoning, { code: codeOptions(ctx) }))}</div>
 </details>
-` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null }))}</div>
+` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null, code: codeOptions(ctx) }))}</div>
 <details class="message-details">
 <summary>${ctx.t('message.details', { n: index + 1 })}</summary>
 ${continuedDate}<p class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button></p>

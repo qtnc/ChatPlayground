@@ -34,9 +34,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 
 ## Current status
 
-- **Next: Step 18 (code blocks)**, then 19 (branch), 20 (file
-  attachments), added on 2026-11-28 at the user's request; plan to be
-  validated by the user before implementation. Step 16 skipped.
+- **Next: Step 19 (branch a conversation)**, then 20 (file
+  attachments). Step 18 (code blocks) done. Steps 18–20 added on
+  2026-11-28 at the user's request. Step 16 skipped.
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -739,6 +739,16 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 - 2026-11-28 — Planning: steps 18 (code blocks), 19 (branch a
   conversation), 20 (file attachments, any kind, 5 MB configurable)
   added at the user's request; "File upload" removed from "Later".
+- 2026-11-28 — Step 18 done: `renderMarkdown` option `code` (label /
+  copy label / copy text, built by `codeOptions(ctx)` in messages.js)
+  wraps fenced and indented blocks in `.code-block` with a header
+  "Code <lang>" + copy button (visible "Copy", aria-label "Copy <lang>
+  code"); used for message content and reasoning, not model descriptions.
+  app.js copies the `<code>` text without its final line break and
+  announces `client.codeCopied`. Checked in the browser pane with the
+  mock (user message with fenced + indented code; copied texts exact).
+  Tests 138/138. Pitfall hit again: `\s` lost through a shell heredoc
+  in `codeLanguage` (caught by the tests).
 
 ---
 
@@ -1202,18 +1212,18 @@ be installed and started by following the README.
 
 User request (2026-11-28): show the language of a code block and a button
 to copy it to the clipboard.
-- [ ] markdown-it `fence` and `code_block` rules (all rendered Markdown:
+- [x] markdown-it `fence` and `code_block` rules (all rendered Markdown:
       user and assistant messages, reasoning) wrap the `<pre>` in
       `<div class="code-block">` with a header placed **before** the code:
       a visible label "Code python" (first word of the info string, as
       written and escaped; "Code" when none) and a "Copy" button whose
       accessible name includes the language ("Copy python code").
-- [ ] The button is shown only with JavaScript (same `js` class switch as
+- [x] The button is shown only with JavaScript (same `js` class switch as
       the suggested replies); app.js copies the `<code>` text content and
       announces "Code copied" (or the failure) through `announce()`.
-- [ ] ```` ```buttons ```` blocks keep their behaviour (the source code
+- [x] ```` ```buttons ```` blocks keep their behaviour (the source code
       block kept for pages without JS also gets the header).
-- [ ] Strings in both locales; unit tests of the rendered HTML (with and
+- [x] Strings in both locales; unit tests of the rendered HTML (with and
       without language, escaping of a hostile info string).
 
 **Done when**: with the mock (`#code`-style keyword or a fenced block in a

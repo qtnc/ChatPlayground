@@ -153,8 +153,8 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 .message-stats { padding-left: 1.25rem; }
 /* The copy button needs JavaScript: hidden (also from assistive
    technologies) until app.js marks the document with the "js" class. */
-.copy-button { display: none; }
-.js .copy-button { display: inline-block; }
+.copy-button, .code-copy-button { display: none; }
+.js .copy-button, .js .code-copy-button { display: inline-block; }
 .markdown { overflow-wrap: anywhere; }
 .markdown h3 { font-size: 1.05rem; }
 .markdown h4, .markdown h5, .markdown h6 { font-size: 1rem; }
@@ -164,6 +164,15 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 }
 .markdown code { font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 0.95em; }
 .markdown pre code { overflow-wrap: normal; }
+/* Code block header: language label, then the copy button (JS only). */
+.code-block { margin: 1em 0; }
+.code-block pre { margin-top: 0; border-radius: 0 0 4px 4px; }
+.code-header {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.2rem 0.5rem; background: var(--panel); border: 1px solid var(--border);
+  border-bottom: none; border-radius: 4px 4px 0 0; font-size: 0.9rem;
+}
+.code-label { font-weight: bold; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--border); padding: 0.2rem 0.5rem; text-align: left; }
 .markdown blockquote { margin-left: 0; padding-left: 0.75rem; border-left: 3px solid var(--border); color: var(--muted); }

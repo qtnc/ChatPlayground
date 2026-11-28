@@ -639,7 +639,8 @@
   }
 
   // ---- Copy button of each message (in its details): copies the Markdown
-  // source kept in data-source. Delegated, so inserted messages work too.
+  // source kept in data-source; copy button of each code block. Delegated,
+  // so inserted messages work too.
 
   async function copyText(text) {
     try {
@@ -671,6 +672,15 @@
       const message = button.closest('.message');
       const ok = message ? await copyText(message.dataset.source ?? '') : false;
       announce(t(ok ? 'copied' : 'copyFailed'));
+    });
+    // Copy button in the header of a code block: copies the code itself.
+    document.addEventListener('click', async (event) => {
+      const button = event.target.closest?.('.code-copy-button');
+      if (!button) return;
+      const code = button.closest('.code-block')?.querySelector('pre code');
+      // markdown-it ends the code with a line break: not part of the code.
+      const ok = code ? await copyText(code.textContent.replace(/\n$/, '')) : false;
+      announce(t(ok ? 'codeCopied' : 'copyFailed'));
     });
   }
 

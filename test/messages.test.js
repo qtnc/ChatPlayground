@@ -2,9 +2,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMarkdown, shiftHeadingTag } from '../server/markdown.js';
+import { renderMarkdown, shiftHeadingTag, codeLanguage } from '../server/markdown.js';
 import {
-  renderMessage, renderMessages, isContinued, reasoningText, messageStats, formatCost, formatDate,
+  renderMessage, renderMessages, codeOptions, isContinued, reasoningText, messageStats, formatCost, formatDate,
 } from '../server/views/messages.js';
 import { createI18n, detectFormatLocale } from '../server/i18n.js';
 
@@ -51,6 +51,37 @@ test('code blocks, lists and tables are rendered', () => {
   assert.match(out, /<ul>\s*<li>a<\/li>/);
   assert.match(out, /<pre><code class="language-js">const x = &quot;&lt;b&gt;&quot;;/);
   assert.match(out, /<table>/);
+});
+
+test('code block header: language label and copy button (step 18)', () => {
+  const out = renderMarkdown('```python extra\nprint("<b>")\n```\n', { code: codeOptions(fr) });
+  assert.match(out, /<div class="code-block">\s*<div class="code-header"><span class="code-label">Code python<\/span>/);
+  assert.match(out, /<button type="button" class="code-copy-button" aria-label="Copier le code python">Copier<\/button><\/div>\s*<pre><code class="language-python">print\(&quot;&lt;b&gt;&quot;\)/);
+  assert.ok(out.indexOf('code-header') < out.indexOf('<pre>'), 'header before the code');
+
+  const none = renderMarkdown('```\nx\n```\n\n    indented\n', { code: codeOptions(en) });
+  assert.equal(none.match(/<span class="code-label">Code<\/span>/g)?.length, 2, 'fenced without language and indented');
+  assert.match(none, /aria-label="Copy code">Copy</);
+
+  const hostile = renderMarkdown('```"><img/src=x>\nx\n```\n', { code: codeOptions(en) });
+  assert.ok(!hostile.includes('<img'), 'info string escaped');
+  assert.match(hostile, /Code &quot;&gt;&lt;img\/src=x&gt;/);
+
+  assert.ok(!renderMarkdown('```js\nx\n```\n').includes('code-header'), 'not asked: plain block');
+  assert.equal(codeLanguage('  rust  foo'), 'rust');
+  assert.equal(codeLanguage(''), null);
+});
+
+test('messages and reasoning get code headers; buttons blocks keep theirs', () => {
+  const user = String(renderMessage(en, { role: 'user', content: '```js\nlet a;\n```', date: '2026-01-01T00:00:00Z' }, 0));
+  assert.match(user, /Code js/);
+  const assistant = String(renderMessage(en, {
+    role: 'assistant', date: '2026-01-01T00:00:00Z',
+    raw: { role: 'assistant', content: '```buttons\nYes\n```', reasoning: '```sql\nselect 1\n```' },
+  }, 1));
+  assert.match(assistant, /class="suggested-replies"/);
+  assert.match(assistant, /<div class="suggested-replies-source"><div class="code-block">[\s\S]*Code buttons/);
+  assert.match(assistant, /<div class="reasoning-content markdown"><div class="code-block">[\s\S]*Code sql/);
 });
 
 test('date format follows the regional variant of the browser', () => {
