@@ -33,6 +33,12 @@
   "code.copy": "Copy",
   "code.copyLabel": "Copy {lang} code",
   "code.copyLabelNoLang": "Copy code",
+  "code.labelFile": "{label} ({file})",
+  "code.summary": "{label}, {lines} lines",
+  "code.summaryOneLine": "{label}, 1 line",
+  "code.download": "Download",
+  "code.downloadLabel": "Download {lang} code ({file})",
+  "code.downloadLabelNoLang": "Download code ({file})",
   "date.today": "today {time}",
   "date.yesterday": "yesterday {time}",
   "date.weekday": "{weekday} {time}",
@@ -242,6 +248,10 @@
   "attachments.kind.file": "document",
   "attachments.kind.audio": "audio",
   "attachments.kind.video": "video",
+  "generated.title": "Generated files ({n})",
+  "generated.imageAlt": "Generated image {n}",
+  "generated.transcript": "Transcript of {name}",
+  "generated.dropped": "Generated files not kept (unsupported type or too big): {n}",
   "client.attachmentsTitle": "Attached files ({n})",
   "client.attachmentInfo": "{kind}, {size}",
   "client.attachmentNotAccepted": "not accepted by the selected model",
@@ -256,5 +266,6 @@
   "client.attachmentFailed": "“{name}” could not be attached",
   "client.attachmentsUploading": "Files are still being attached, try again in a moment",
   "client.attachmentsUnsupported": "The selected model does not accept: {names}. Remove these files or choose another model.",
-  "client.attachmentNotFound": "An attached file is no longer available: remove it and attach it again"
+  "client.attachmentNotFound": "An attached file is no longer available: remove it and attach it again",
+  "client.codeDownloaded": "Download of {file} started"
 }

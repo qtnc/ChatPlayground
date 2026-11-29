@@ -37,8 +37,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 - **Steps 18–20 done** (code blocks, branch a conversation, file
   attachments; added on 2026-11-28 at the user's request). Step 20's
   real image request done (free Nvidia vision model). Step 16 skipped.
-- **Next: step 21** (generated files, code block improvements, syntax
-  highlighting), planned on 2026-11-29, questions answered.
+- **Step 21 done** (generated files, code block improvements, syntax
+  highlighting; 2026-11-29). No step scheduled next: see "Later /
+  optional". A real image generation request is still to do, with the
+  user's agreement (paid models only).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -849,6 +851,16 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   answers: threshold 20 lines; re-send generated files by default with
   an option; part C included, with `role="text"` on the `<code>` element
   for VoiceOver; Download JS only.
+- 2026-11-29 — Step 21 done. highlight.js 11 added (server side). Code
+  blocks: `<details>` with label, file name and line count, open up to
+  `codeBlockOpenLines` (20), Copy + Download (Blob, JS only), highlighted
+  `<code role="text">` for known languages. Generated files:
+  `server/generated.js` (data URL whitelist PNG/JPEG/WebP/GIF, audio by
+  signature, `maxGeneratedFileSize`), stored as attachments, `generated`
+  in the stored answer, images re-sent (`resendGeneratedFiles`), audio
+  re-sent as its transcript. Mock keywords `#image`, `#badimage`,
+  `#audio`. Audio output with OpenRouter would need server-side
+  streaming + PCM16 to WAV: not done (possible later step).
 
 ## 0. Architecture overview
 
@@ -1430,8 +1442,12 @@ download (scripts, small programs, images, audio…; important for models
 generating images, PDF or audio), and improve code blocks (collapsible,
 download button; question about syntax highlighting).
 
-What Chat Completions can actually return (to check against the current
-OpenRouter docs before coding; record the findings here):
+What Chat Completions can actually return (OpenRouter docs read on
+2026-11-29: the image generation page now only documents the separate
+`POST /api/v1/images` endpoint; the `/models` list still shows chat
+models with `image` output (Gemini image models, GPT-5 image…), so the
+`modalities` + `message.images` form is implemented, tolerant of the
+answer shape; audio output requires `stream: true` and `pcm16`):
 - **Images**: models with `image` in `output_modalities` answer
   `message.images: [{type: "image_url", image_url: {url: "data:image/png;base64,…"}}]`
   when the request has `modalities: ["image", "text"]` (image-only models:
@@ -1450,11 +1466,12 @@ OpenRouter docs before coding; record the findings here):
   README.
 
 Part A — generated files:
-- [ ] Request: send `modalities` only when the selected model lists
-      `image` (or `audio`, if supported) in its output modalities, through
-      `buildRequestBody()`; models with image output but no text output
-      are listed too (`models.js` keeps only text output today).
-- [ ] Storage: generated files saved through the storage interface, next
+- [x] Request: send `modalities` only when the selected model lists
+      `image` in its output modalities (`requestModalities()` in chat.js,
+      `buildRequestBody()`). Deviation: audio is never asked for
+      (OpenRouter needs streaming), and image-only models stay unlisted
+      (the docs say they are served only by the Images API).
+- [x] Storage: generated files saved through the storage interface, next
       to the attachments of the conversation (`attachments/<conversation>/`,
       same download route, same nosniff / CSP sandbox headers; raster
       images inline, everything else `attachment`). The stored assistant
@@ -1463,35 +1480,35 @@ Part A — generated files:
       URL types whitelisted (PNG, JPEG, WebP, GIF; WAV, MP3, OGG…), size
       limit `maxGeneratedFileSize` (config: `DEFAULTS`, validation,
       `config.example.json`). File names: `image-N.png`, `audio-N.mp3`.
-- [ ] Re-sending: for multi-turn image editing the provider needs the
+- [x] Re-sending: for multi-turn image editing the provider needs the
       previous images. Option `resendGeneratedFiles` (default true, user
       choice; README: cost), the `images` field rebuilt
       from the stored files in `buildRequestBody()` (raw mode only;
       standard mode drops it). Audio: re-send the transcript as content
       (the `audio.id` expires).
-- [ ] Display after the answer content: "Generated files (N)" list, like
+- [x] Display after the answer content: "Generated files (N)" list, like
       the attachments of user messages: download link, kind, size; images
       shown with `alt` = "Generated image N" (the model gives no
       description; the answer text is right before it), audio in a native
       `<audio controls>` with its transcript in a `<details>`.
-- [ ] Branch copies them, deleting a conversation deletes them, totals
+- [x] Branch copies them, deleting a conversation deletes them, totals
       unchanged (image tokens are already in `usage`).
-- [ ] Mock: a mock model with image (and audio) output; keywords `#image`
+- [x] Mock: a mock model with image (and audio) output; keywords `#image`
       (returns a small PNG fixture), `#audio` (small WAV fixture).
-- [ ] Tests: request body (`modalities` only for capable models,
+- [x] Tests: request body (`modalities` only for capable models,
       re-sending), storage of generated files, data URL whitelist and size
       limit, display.
 
 Part B — code blocks:
-- [ ] Each code block (fenced or indented, content and reasoning) becomes
+- [x] Each code block (fenced or indented, content and reasoning) becomes
       `<details class="code-block">`; `<summary>` = "Code python, 42
       lines" (label + line count; "Code, 3 lines" without language). The
       Copy and Download buttons sit right after the summary, inside the
       details (never inside `<summary>`: no interactive content there).
-- [ ] Open by default when the block has at most `codeBlockOpenLines`
+- [x] Open by default when the block has at most `codeBlockOpenLines`
       lines (server option, default 20, user choice; `0` = always
       collapsed), else collapsed. Works without JavaScript (native details).
-- [ ] Download button (JS only, like Copy; user agreed, no server
+- [x] Download button (JS only, like Copy; user agreed, no server
       route): Blob + temporary `<a
       download>`; file name = second word of the info string when it looks
       like a file name (```` ```python hello.py ````, also `file=hello.py`),
@@ -1499,30 +1516,30 @@ Part B — code blocks:
       extension map (python → py, javascript → js, bash/sh → sh,
       unknown → txt). Visible text "Download", accessible name "Download
       python code (hello.py)"; announcement through `announce()`.
-- [ ] ```` ```buttons ```` blocks: the source block kept for pages without
+- [x] ```` ```buttons ```` blocks: the source block kept for pages without
       JS gets the same structure.
-- [ ] Example system prompt (seeded only for new installs) or README:
-      ask the model to put the file name after the language.
-- [ ] Strings in both locales; tests of the rendered HTML (open /
+- [x] README: ask the model to put the file name after the language
+      (no example prompt added).
+- [x] Strings in both locales; tests of the rendered HTML (open /
       collapsed threshold, line count, file name parsing, hostile info
       string).
 
 Part C — syntax highlighting (included, user decision 2026-11-29):
-- [ ] Server-side with highlight.js through markdown-it's `highlight`
+- [x] Server-side with highlight.js through markdown-it's `highlight`
       option (one dependency, no client build), only when a language is
       given and known to highlight.js (auto-detection is unreliable);
       server option `syntaxHighlight` (default on; `DEFAULTS`,
       validation, `config.example.json`).
-- [ ] `role="text"` on the highlighted `<code>` element so VoiceOver
+- [x] `role="text"` on the highlighted `<code>` element so VoiceOver
       reads a line as one piece instead of stopping at each `<span>`
       (user tested: no effect with JAWS / NVDA as long as it is put on a
       non-semantic element such as div / pre / code, never on a button,
       field, heading…).
-- [ ] Colour theme in `styles.css` (own CSS, no theme file from a CDN),
+- [x] Colour theme in `styles.css` (own CSS, no theme file from a CDN),
       contrast at least 4.5:1 against the code background in light and
       dark mode; colour carries no information of its own.
-- [ ] Copy/Download keep using the text content (unchanged code).
-- [ ] Tests: highlighted HTML for a known language, plain escaped code
+- [x] Copy/Download keep using the text content (unchanged code).
+- [x] Tests: highlighted HTML for a known language, plain escaped code
       for an unknown one or with the option off, hostile content still
       escaped.
 
@@ -1533,6 +1550,15 @@ state, highlighted when a known language is given, and the downloaded
 file has the right name and exact content;
 tests pass. One short real image generation request on a free model, only
 if the user agrees and one exists.
+
+Result (2026-11-29): done with the mock (`#image`, `#badimage`, `#audio`)
+and in the browser pane (light and dark mode); 165 tests pass. Generated
+files reuse the attachment storage (`saveAttachment` + `claimAttachments`,
+`attachmentIds()` includes `generated`, so branch / delete / clean-up
+work unchanged); answers keep `droppedFiles` (count) when a file was
+refused, shown as a notice. Code highlighting colours have a contrast of
+at least 5.7:1 in both modes. Not done: a real image request (no free
+image model in the last /models list; needs the user's agreement).
 
 ### On-demand accessibility checks (run only when the user asks)
 
@@ -1571,6 +1597,9 @@ usual rules (no hack for one screen reader that degrades another).
    on fields with errors.
 
 ### Later / optional (not scheduled)
+- Audio output with OpenRouter: server-side streaming only (the client
+  still gets one final answer), concatenate `delta.audio` data, wrap
+  PCM16 in a WAV header, store like other generated files.
 - Automatic title via an LLM request (model + system prompt configurable server-side).
 - Model sorting by price, filtering by modality.
 - Authentication / multi-user (default server key, optional per-user key).

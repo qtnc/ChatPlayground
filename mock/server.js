@@ -27,6 +27,13 @@
 //   #attachments  answer listing the content parts of the last user message
 //                 (attached files: text, image_url, file, input_audio,
 //                 video_url), with their sizes
+//   #image        answer with a generated image (message.images, data URL of
+//                 fixtures/sample.png), like OpenRouter image models; also
+//                 when the request asks for modalities ["image", ...]. The
+//                 text says how many images came back in the history.
+//   #badimage     generated image of an unsupported type (SVG data URL)
+//   #audio        answer with message.audio {id, data (fixtures/sample.wav),
+//                 transcript, expires_at}, like OpenAI's non-streamed audio
 //   #strict       strict provider (like Groq): a top-level property outside
 //                 the standard Chat Completions set (session_id, reasoning…)
 //                 is rejected with HTTP 400, body copied from a real Groq
@@ -59,7 +66,7 @@ const STANDARD_PARAMS = new Set([
   'model', 'messages', 'temperature', 'top_p', 'max_tokens', 'max_completion_tokens', 'stop', 'seed', 'n',
   'stream', 'stream_options', 'tools', 'tool_choice', 'parallel_tool_calls', 'response_format',
   'frequency_penalty', 'presence_penalty', 'logprobs', 'top_logprobs', 'logit_bias', 'user',
-  'reasoning_effort', 'reasoning_format', 'include_reasoning', 'metadata', 'service_tier',
+  'reasoning_effort', 'reasoning_format', 'include_reasoning', 'metadata', 'service_tier', 'modalities', 'audio',
 ]);
 
 const ANSWERS = [
@@ -163,6 +170,8 @@ function isFree(model) {
 
 export function createMockServer({ delay = 800, slow = 15000, strict = false, verbose = false, log = console.log } = {}) {
   const modelsFixture = fs.readFileSync(path.join(FIXTURES, 'models.json'));
+  const samplePng = fs.readFileSync(path.join(FIXTURES, 'sample.png')).toString('base64');
+  const sampleWav = fs.readFileSync(path.join(FIXTURES, 'sample.wav')).toString('base64');
   const sessions = new Map(); // session key -> previous prompt tokens (cache simulation)
   let counter = 0;
 
@@ -186,10 +195,27 @@ ${BUTTONS_BLOCK}`;
     if (keywords.has('#attachments')) content = describeParts(userMessages.at(-1)?.content);
     if (keywords.has('#empty')) content = '';
 
+    const wantsImage = keywords.has('#image') || (Array.isArray(body.modalities) && body.modalities.includes('image'));
+    const images = [];
+    if (wantsImage) {
+      const previous = messages.filter((m) => m.role === 'assistant')
+        .reduce((n, m) => n + (Array.isArray(m.images) ? m.images.length : 0), 0);
+      content = `Here is a generated image (request modalities: ${JSON.stringify(body.modalities ?? null)}; images re-sent in the history: ${previous}).`;
+      images.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${samplePng}` }, index: 0 });
+    }
+    if (keywords.has('#badimage')) {
+      images.push({ type: 'image_url', image_url: { url: `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}` }, index: images.length });
+    }
+
     const wantsReasoning = keywords.has('#reasoning') || (body.reasoning && body.reasoning.effort !== 'none' && body.reasoning.enabled !== false);
     const reasoningText = wantsReasoning ? `The user is on turn ${turn}. I should produce a mock answer with some Markdown.` : null;
 
     const message = { role: 'assistant', content, refusal: null };
+    if (images.length) message.images = images;
+    if (keywords.has('#audio')) {
+      message.content = '';
+      message.audio = { id: `audio_mock_${Date.now()}`, data: sampleWav, transcript: 'Hello, this is a short mock audio answer.', expires_at: Math.floor(Date.now() / 1000) + 3600 };
+    }
     if (reasoningText) {
       message.reasoning = reasoningText;
       message.reasoning_details = [{ type: 'reasoning.text', text: reasoningText, format: 'unknown', index: 0 }];

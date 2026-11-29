@@ -13,6 +13,18 @@ import { tokenPricing } from './models.js';
 import { snapshotOf } from './system-prompts.js';
 import { unsupportedKinds, attachmentIds, clientAttachment } from './attachments.js';
 import { isValidId } from './storage/index.js';
+import { extractGenerated } from './generated.js';
+
+/**
+ * Output modalities to ask for: only for a model listing image output
+ * (OpenRouter: modalities ["image", "text"]). Audio output is not asked
+ * for: OpenRouter requires streaming for it.
+ */
+export function requestModalities(model) {
+  const out = Array.isArray(model?.outputModalities) ? model.outputModalities : [];
+  if (!out.includes('image')) return null;
+  return out.includes('text') ? ['image', 'text'] : ['image'];
+}
 
 export const MAX_MESSAGE_LENGTH = 200_000;
 export const MAX_TITLE_LENGTH = 200;
@@ -191,6 +203,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         sessionId: conversation.id,
         // Cost computed from the model prices when the answer has no usage.cost.
         pricing: tokenPricing(model),
+        modalities: requestModalities(model),
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
       const done = jobs.start(id, async (signal) => llm.complete({ ...request, files: await loadFiles(id, conversation.messages) }, signal))
@@ -217,6 +230,29 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     return releaseOf(storage, conversation.id, m);
   }
 
+  /**
+   * Store the files generated in an answer (attachment storage, moved to
+   * the conversation at once). Files that cannot be kept are counted.
+   * @returns {Promise<{raw, generated: Array, dropped: number}>}
+   */
+  async function storeGenerated(id, message) {
+    const { raw, files, dropped } = extractGenerated(message, { maxSize: config.maxGeneratedFileSize ?? 20 * 1024 * 1024 });
+    for (const d of dropped) console.warn(`Chat: generated ${d.kind} of ${id} not kept (${d.error}).`);
+    let generated = [];
+    let failed = 0;
+    if (files.length) {
+      try {
+        const ids = [];
+        for (const file of files) ids.push((await storage.saveAttachment(file)).id);
+        generated = (await storage.claimAttachments(id, ids)).map(storedAttachment);
+      } catch (err) {
+        console.error(`Chat: cannot store the generated files of ${id}:`, err.message);
+        failed = files.length - generated.length;
+      }
+    }
+    return { raw, generated, dropped: dropped.length + failed };
+  }
+
   async function finish(id, { index, userMessage, systemPromptName }, end) {
     const conversation = await storage.getConversation(id);
     if (!conversation) return; // deleted meanwhile
@@ -224,10 +260,11 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
 
     if (end.status === 'done') {
       const r = end.result;
+      const { raw, generated, dropped } = await storeGenerated(id, r.message);
       const answer = {
         role: 'assistant',
         date: new Date().toISOString(),
-        raw: r.message,
+        raw,
         model: r.model,
         provider: r.provider,
         systemPromptName,
@@ -236,6 +273,8 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         finishReason: r.finishReason,
         durationMs: r.durationMs,
       };
+      if (generated.length) answer.generated = generated;
+      if (dropped) answer.droppedFiles = dropped;
       conversation.messages.push(answer);
       conversation.updatedAt = answer.date;
       try {

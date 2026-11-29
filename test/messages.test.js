@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMarkdown, shiftHeadingTag, codeLanguage } from '../server/markdown.js';
+import { renderMarkdown, shiftHeadingTag, codeLanguage, codeFileName, codeExtension, lineCount, safeFileName } from '../server/markdown.js';
 import {
   renderMessage, renderMessages, codeOptions, isContinued, reasoningText, messageStats, formatCost, formatDate,
 } from '../server/views/messages.js';
@@ -53,35 +53,85 @@ test('code blocks, lists and tables are rendered', () => {
   assert.match(out, /<table>/);
 });
 
-test('code block header: language label and copy button (step 18)', () => {
-  const out = renderMarkdown('```python extra\nprint("<b>")\n```\n', { code: codeOptions(fr) });
-  assert.match(out, /<div class="code-block">\s*<div class="code-header"><span class="code-label">Code python<\/span>/);
-  assert.match(out, /<button type="button" class="code-copy-button" aria-label="Copier le code python">Copier<\/button><\/div>\s*<pre><code class="language-python">print\(&quot;&lt;b&gt;&quot;\)/);
-  assert.ok(out.indexOf('code-header') < out.indexOf('<pre>'), 'header before the code');
+test('code blocks: details, label, line count, copy and download buttons (steps 18, 21)', () => {
+  const out = renderMarkdown('```python extra\nprint("<b>")\n```\n', { code: codeOptions(fr, { highlight: false }) });
+  assert.match(out, /<details class="code-block" open>\s*<summary><span class="code-label">Code python, 1 ligne<\/span><\/summary>/);
+  assert.match(out, /<div class="code-actions"><button type="button" class="code-copy-button" aria-label="Copier le code python">Copier<\/button> <button type="button" class="code-download-button" data-filename="code-1.py" aria-label="Télécharger le code python \(code-1.py\)">Télécharger<\/button><\/div>\s*<pre><code class="language-python">print\(&quot;&lt;b&gt;&quot;\)/);
+  assert.ok(!out.includes('role="text"'), 'no role without highlighting');
+  assert.ok(out.indexOf('code-actions') < out.indexOf('<pre>'), 'buttons before the code');
+  assert.ok(out.indexOf('</summary>') < out.indexOf('<button'), 'no button inside the summary');
 
-  const none = renderMarkdown('```\nx\n```\n\n    indented\n', { code: codeOptions(en) });
-  assert.equal(none.match(/<span class="code-label">Code<\/span>/g)?.length, 2, 'fenced without language and indented');
+  const none = renderMarkdown('```\nx\ny\n```\n\n    indented\n', { code: codeOptions(en, {}, 'message-3-code') });
+  assert.match(none, /<span class="code-label">Code, 2 lines<\/span>/);
+  assert.match(none, /<span class="code-label">Code, 1 line<\/span>/);
   assert.match(none, /aria-label="Copy code">Copy</);
+  assert.match(none, /data-filename="message-3-code-1.txt" aria-label="Download code \(message-3-code-1.txt\)"/);
+  assert.match(none, /data-filename="message-3-code-2.txt"/, 'numbered per message');
 
-  const hostile = renderMarkdown('```"><img/src=x>\nx\n```\n', { code: codeOptions(en) });
-  assert.ok(!hostile.includes('<img'), 'info string escaped');
-  assert.match(hostile, /Code &quot;&gt;&lt;img\/src=x&gt;/);
+  const hostile = renderMarkdown('```"><img/src=x> "a.js<x>\nx\n```\n', { code: codeOptions(en) });
+  assert.ok(!hostile.includes('<img') && !hostile.includes('<x>'), 'info string escaped');
+  assert.match(hostile, /Code &quot;&gt;&lt;img\/src=x&gt;, 1 line/);
 
-  assert.ok(!renderMarkdown('```js\nx\n```\n').includes('code-header'), 'not asked: plain block');
+  assert.ok(!renderMarkdown('```js\nx\n```\n').includes('code-block'), 'not asked: plain block');
   assert.equal(codeLanguage('  rust  foo'), 'rust');
   assert.equal(codeLanguage(''), null);
 });
 
-test('messages and reasoning get code headers; buttons blocks keep theirs', () => {
+test('code blocks: open threshold (step 21)', () => {
+  const block = (n) => '```\n' + Array.from({ length: n }, (_, i) => `line ${i}`).join('\n') + '\n```\n';
+  assert.match(renderMarkdown(block(20), { code: codeOptions(en) }), /<details class="code-block" open>/);
+  assert.match(renderMarkdown(block(21), { code: codeOptions(en) }), /<details class="code-block">\s*<summary><span class="code-label">Code, 21 lines/);
+  assert.match(renderMarkdown(block(3), { code: codeOptions(en, { openLines: 2 }) }), /<details class="code-block">/);
+  assert.match(renderMarkdown(block(1), { code: codeOptions(en, { openLines: 0 }) }), /<details class="code-block">/, '0 = always collapsed');
+  assert.equal(lineCount('a\nb\n'), 2);
+  assert.equal(lineCount('a'), 1);
+  assert.equal(lineCount(''), 0);
+});
+
+test('code blocks: file name from the info string (step 21)', () => {
+  assert.equal(codeFileName('python hello.py'), 'hello.py');
+  assert.equal(codeFileName('python file=hello.py'), 'hello.py');
+  assert.equal(codeFileName('js filename="app.min.js"'), 'app.min.js');
+  assert.equal(codeFileName('python extra'), null, 'not a file name');
+  assert.equal(codeFileName('sh ../etc/passwd'), null, 'no path');
+  assert.equal(codeFileName('sh .bashrc'), null, 'no leading dot');
+  assert.equal(codeFileName('python'), null);
+  assert.equal(safeFileName('a\b.txt'), null);
+  assert.equal(codeExtension('Python'), 'py');
+  assert.equal(codeExtension('powershell'), 'ps1');
+  assert.equal(codeExtension('unknown-lang'), 'txt');
+  assert.equal(codeExtension(null), 'txt');
+  const out = renderMarkdown('```python hello.py\nprint(1)\n```\n', { code: codeOptions(en) });
+  assert.match(out, /Code python \(hello.py\), 1 line/);
+  assert.match(out, /data-filename="hello.py" aria-label="Download python code \(hello.py\)"/);
+});
+
+test('code blocks: syntax highlighting (step 21)', () => {
+  const out = renderMarkdown('```js\nconst a = "<b>"; // c\n```\n', { code: codeOptions(en) });
+  assert.match(out, /<pre><code class="language-js hljs" role="text"><span class="hljs-keyword">const<\/span> a = <span class="hljs-string">&quot;&lt;b&gt;&quot;<\/span>;/);
+  assert.ok(!out.includes('<b>'), 'content escaped');
+  const unknown = renderMarkdown('```nosuchlang\n<b>x</b>\n```\n', { code: codeOptions(en) });
+  assert.match(unknown, /<code class="language-nosuchlang">&lt;b&gt;x&lt;\/b&gt;/);
+  assert.ok(!unknown.includes('role="text"'));
+  const off = renderMarkdown('```js\nconst a;\n```\n', { code: codeOptions(en, { highlight: false }) });
+  assert.match(off, /<code class="language-js">const a;/);
+  const indented = renderMarkdown('    const a;\n', { code: codeOptions(en) });
+  assert.ok(!indented.includes('hljs'), 'no language: not highlighted');
+});
+
+test('messages and reasoning get code blocks; buttons blocks keep theirs', () => {
   const user = String(renderMessage(en, { role: 'user', content: '```js\nlet a;\n```', date: '2026-01-01T00:00:00Z' }, 0));
-  assert.match(user, /Code js/);
+  assert.match(user, /Code js, 1 line/);
+  assert.match(user, /data-filename="message-1-code-1.js"/);
   const assistant = String(renderMessage(en, {
     role: 'assistant', date: '2026-01-01T00:00:00Z',
     raw: { role: 'assistant', content: '```buttons\nYes\n```', reasoning: '```sql\nselect 1\n```' },
-  }, 1));
+  }, 1, { code: { openLines: 0, highlight: false } }));
   assert.match(assistant, /class="suggested-replies"/);
-  assert.match(assistant, /<div class="suggested-replies-source"><div class="code-block">[\s\S]*Code buttons/);
-  assert.match(assistant, /<div class="reasoning-content markdown"><div class="code-block">[\s\S]*Code sql/);
+  assert.match(assistant, /<div class="suggested-replies-source"><details class="code-block">[\s\S]*Code buttons/);
+  assert.match(assistant, /<div class="reasoning-content markdown"><details class="code-block">[\s\S]*Code sql/);
+  assert.match(assistant, /data-filename="message-2-reasoning-code-1.sql"/);
+  assert.ok(!assistant.includes('hljs'), 'display options passed');
 });
 
 test('date format follows the regional variant of the browser', () => {

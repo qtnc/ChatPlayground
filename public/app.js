@@ -913,6 +913,24 @@
       const ok = code ? await copyText(code.textContent.replace(/\n$/, '')) : false;
       announce(t(ok ? 'codeCopied' : 'copyFailed'));
     });
+    // Download button of a code block: saves the code as a file (Blob).
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest?.('.code-download-button');
+      if (!button) return;
+      const code = button.closest('.code-block')?.querySelector('pre code');
+      if (!code) return;
+      const file = button.dataset.filename || 'code.txt';
+      const url = URL.createObjectURL(new Blob([code.textContent], { type: 'text/plain;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file;
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      announce(t('codeDownloaded', { file }));
+    });
   }
 
   // ---- Conversation options in the sidebar: rename and delete without

@@ -33,6 +33,12 @@
   "code.copy": "Copier",
   "code.copyLabel": "Copier le code {lang}",
   "code.copyLabelNoLang": "Copier le code",
+  "code.labelFile": "{label} ({file})",
+  "code.summary": "{label}, {lines} lignes",
+  "code.summaryOneLine": "{label}, 1 ligne",
+  "code.download": "Télécharger",
+  "code.downloadLabel": "Télécharger le code {lang} ({file})",
+  "code.downloadLabelNoLang": "Télécharger le code ({file})",
   "date.today": "aujourd'hui {time}",
   "date.yesterday": "hier {time}",
   "date.weekday": "{weekday} {time}",
@@ -242,6 +248,10 @@
   "attachments.kind.file": "document",
   "attachments.kind.audio": "audio",
   "attachments.kind.video": "vidéo",
+  "generated.title": "Fichiers générés ({n})",
+  "generated.imageAlt": "Image générée {n}",
+  "generated.transcript": "Transcription de {name}",
+  "generated.dropped": "Fichiers générés non conservés (type non pris en charge ou trop gros) : {n}",
   "client.attachmentsTitle": "Fichiers joints ({n})",
   "client.attachmentInfo": "{kind}, {size}",
   "client.attachmentNotAccepted": "non accepté par le modèle choisi",
@@ -256,5 +266,6 @@
   "client.attachmentFailed": "« {name} » n’a pas pu être joint",
   "client.attachmentsUploading": "Des fichiers sont encore en cours d’envoi, réessayez dans un instant",
   "client.attachmentsUnsupported": "Le modèle choisi n’accepte pas : {names}. Retirez ces fichiers ou choisissez un autre modèle.",
-  "client.attachmentNotFound": "Un fichier joint n’est plus disponible : retirez-le et joignez-le à nouveau"
+  "client.attachmentNotFound": "Un fichier joint n’est plus disponible : retirez-le et joignez-le à nouveau",
+  "client.codeDownloaded": "Téléchargement de {file} lancé"
 }

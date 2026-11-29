@@ -260,3 +260,21 @@ accessibility checks". Run them only when the user asks.
   everything else as `attachment` (nosniff, CSP sandbox). Images in
   messages: `alt` = file name. A suggested reply is sent without the
   attached files. The file field is JS only (like sending).
+- Code blocks (step 21): `<details class="code-block">` (summary "Code
+  python (hello.py), 42 lines"; open up to `codeBlockOpenLines`, default
+  20), Copy and Download buttons after the summary (never inside it; JS
+  only). Download name from the info string (`python hello.py`,
+  `file=hello.py`), else `message-N-code-K.<ext>`. Syntax highlighting
+  server-side (highlight.js, known language only, `syntaxHighlight`),
+  `role="text"` on the highlighted `<code>`, own colour theme in
+  styles.css (contrast >= 4.5:1 both modes).
+- Generated files (step 21, `server/generated.js`): `modalities` sent
+  only to models with `image` output; `message.images` / image parts /
+  `message.audio` data taken out of the raw message, stored through the
+  attachment storage, referenced as `generated: [{id, name, type, size,
+  kind}]` (+ `droppedFiles` count). Only PNG, JPEG, WebP, GIF images
+  (never SVG). Images re-sent as `images` data URLs when
+  `resendGeneratedFiles` (raw mode only); audio re-sent as its
+  transcript. Displayed after the content: list with download links,
+  images (alt "Generated image N"), `<audio controls>` + transcript.
+  OpenRouter audio output needs streaming: not supported.

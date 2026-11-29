@@ -22,5 +22,9 @@
   "assistantMessages": "raw",
   "maxTokensField": "max_tokens",
   "maxAttachmentSize": 5242880,
-  "maxAttachments": 10
+  "maxAttachments": 10,
+  "codeBlockOpenLines": 20,
+  "syntaxHighlight": true,
+  "maxGeneratedFileSize": 20971520,
+  "resendGeneratedFiles": true
 }

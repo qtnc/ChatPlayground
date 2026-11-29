@@ -12,12 +12,19 @@
 //   of buttons when the caller asks for it (assistant messages); the code
 //   block is kept next to it for pages without JavaScript (CSS shows one or
 //   the other according to the "js" class set by app.js).
-// - code blocks (fenced or indented): when the caller asks for it, a header
-//   is placed before the <pre>: a visible label with the language ("Code
-//   python", "Code" when none) and a copy button (shown by CSS only with
-//   JavaScript; app.js copies the text of the <code> element).
+// - code blocks (fenced or indented): when the caller asks for it, the <pre>
+//   goes in a <details class="code-block"> whose summary names the language,
+//   the file name and the line count ("Code python (hello.py), 42 lines"),
+//   open when the block is short; Copy and Download buttons follow the
+//   summary (shown by CSS only with JavaScript; app.js uses the text of the
+//   <code> element). The file name comes from the info string
+//   (```python hello.py, or file=hello.py), else it is built from the
+//   language. With `highlight`, a known language is coloured by
+//   highlight.js (escaped output) and the <code> gets role="text" so
+//   VoiceOver does not stop at every coloured span.
 
 import MarkdownIt from 'markdown-it';
+import hljs from 'highlight.js';
 import { BUTTONS_FENCE } from './system-prompts.js';
 
 export const HEADING_SHIFT = 2;
@@ -46,6 +53,53 @@ export function parseSuggestedReplies(content) {
 export function codeLanguage(info) {
   const lang = typeof info === 'string' ? info.trim().split(/\s+/)[0] : '';
   return lang || null;
+}
+
+const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+
+/** A safe download file name, or null (no path, no leading dot). */
+export function safeFileName(name) {
+  const clean = typeof name === 'string' ? name.trim().replace(/^["']|["']$/g, '') : '';
+  return FILE_NAME.test(clean) && clean.includes('.') && !clean.endsWith('.') ? clean : null;
+}
+
+/**
+ * File name given in a fenced block info string: "python hello.py",
+ * "python file=hello.py" (also filename= / name=), or null.
+ */
+export function codeFileName(info) {
+  const words = typeof info === 'string' ? info.trim().split(/\s+/).slice(1) : [];
+  for (const word of words) {
+    const m = /^(?:file|filename|name)=(.*)$/i.exec(word);
+    const name = safeFileName(m ? m[1] : word);
+    if (name) return name;
+  }
+  return null;
+}
+
+// Language (lower case, as written or highlight.js alias) -> file extension.
+const EXTENSIONS = {
+  python: 'py', py: 'py', javascript: 'js', js: 'js', mjs: 'mjs', typescript: 'ts', ts: 'ts',
+  jsx: 'jsx', tsx: 'tsx', json: 'json', html: 'html', xml: 'xml', svg: 'svg', css: 'css', scss: 'scss',
+  bash: 'sh', sh: 'sh', shell: 'sh', zsh: 'sh', powershell: 'ps1', ps1: 'ps1', pwsh: 'ps1', bat: 'bat',
+  cmd: 'cmd', batch: 'bat', c: 'c', h: 'h', cpp: 'cpp', 'c++': 'cpp', hpp: 'hpp', csharp: 'cs', cs: 'cs',
+  java: 'java', kotlin: 'kt', kt: 'kt', go: 'go', rust: 'rs', rs: 'rs', ruby: 'rb', rb: 'rb', php: 'php',
+  perl: 'pl', lua: 'lua', r: 'r', swift: 'swift', scala: 'scala', dart: 'dart', haskell: 'hs',
+  sql: 'sql', yaml: 'yaml', yml: 'yml', toml: 'toml', ini: 'ini', markdown: 'md', md: 'md',
+  csv: 'csv', tex: 'tex', latex: 'tex', dockerfile: 'Dockerfile', makefile: 'Makefile', vb: 'vb',
+  vbnet: 'vb', pascal: 'pas', delphi: 'pas', asm: 'asm', nasm: 'asm', diff: 'diff', text: 'txt', txt: 'txt',
+};
+
+/** File extension for a language ("txt" when unknown). */
+export function codeExtension(lang) {
+  return (lang && EXTENSIONS[lang.toLowerCase()]) || 'txt';
+}
+
+/** Number of lines of a code block content (its final line break excluded). */
+export function lineCount(content) {
+  if (!content) return 0;
+  const text = content.endsWith(LF) ? content.slice(0, -1) : content;
+  return text.split(LF).length;
 }
 
 /** "h1" -> "h3" … capped at "h6". */
@@ -78,25 +132,38 @@ function createRenderer({ breaks }) {
 
   const esc = md.utils.escapeHtml;
 
-  // Header (label + copy button) before a rendered <pre>, if env.code asks for it.
-  const withCodeHeader = (pre, info, env) => {
+  // <details> around a code block, if env.code asks for it (see the top).
+  const codeBlock = (content, info, env, fallback) => {
     const code = env?.code;
-    if (!code) return pre;
+    if (!code) return fallback();
     const lang = codeLanguage(info);
-    return `<div class="code-block">
-<div class="code-header"><span class="code-label">${esc(code.label(lang))}</span> <button type="button" class="code-copy-button" aria-label="${esc(code.copyLabel(lang))}">${esc(code.copyText)}</button></div>
-${pre}</div>
+    const known = code.highlight && lang && hljs.getLanguage(lang);
+    const body = known
+      ? hljs.highlight(content, { language: lang, ignoreIllegals: true }).value
+      : esc(content);
+    const langClass = lang ? ` class="language-${esc(lang)}${known ? ' hljs' : ''}"` : '';
+    env.codeBlocks = (env.codeBlocks ?? 0) + 1;
+    const given = codeFileName(info);
+    const fileName = given ?? `${code.namePrefix ?? 'code'}-${env.codeBlocks}.${codeExtension(lang)}`;
+    const lines = lineCount(content);
+    const open = lines <= (code.openLines ?? 20) && (code.openLines ?? 20) > 0 ? ' open' : '';
+    return `<details class="code-block"${open}>
+<summary><span class="code-label">${esc(code.label(lang, given, lines))}</span></summary>
+<div class="code-actions"><button type="button" class="code-copy-button" aria-label="${esc(code.copyLabel(lang))}">${esc(code.copyText)}</button> <button type="button" class="code-download-button" data-filename="${esc(fileName)}" aria-label="${esc(code.downloadLabel(lang, fileName))}">${esc(code.downloadText)}</button></div>
+<pre><code${langClass}${known ? ' role="text"' : ''}>${body}</code></pre>
+</details>
 `;
   };
 
   const defaultCodeBlock = md.renderer.rules.code_block;
   md.renderer.rules.code_block = (tokens, idx, options, env, self) =>
-    withCodeHeader(defaultCodeBlock(tokens, idx, options, env, self), '', env);
+    codeBlock(tokens[idx].content, '', env, () => defaultCodeBlock(tokens, idx, options, env, self));
 
   const defaultFence = md.renderer.rules.fence;
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
-    const code = withCodeHeader(defaultFence(tokens, idx, options, env, self), token.info, env);
+    const info = md.utils.unescapeAll(token.info);
+    const code = codeBlock(token.content, info, env, () => defaultFence(tokens, idx, options, env, self));
     const replies = env?.replies;
     if (!replies || token.info.trim().toLowerCase() !== BUTTONS_FENCE) return code;
     const list = parseSuggestedReplies(token.content);
@@ -132,9 +199,13 @@ const withBreaks = createRenderer({ breaks: true });
  * @param {object} [options.replies] render ```buttons blocks as suggested
  *   replies: {idPrefix (unique in the page), groupLabel, sendsText(text) ->
  *   text added to a button whose label differs from what it sends}
- * @param {object} [options.code] add a header to code blocks: {label(lang)
- *   -> visible label, copyLabel(lang) -> accessible name of the copy
- *   button, copyText: its visible text}; lang is null when not given
+ * @param {object} [options.code] render code blocks as <details>:
+ *   {label(lang, fileName, lines) -> summary text, copyLabel(lang) ->
+ *   accessible name of the copy button, copyText: its visible text,
+ *   downloadLabel(lang, fileName), downloadText, openLines (open when
+ *   lines <= openLines; 0 = always collapsed), highlight (boolean),
+ *   namePrefix (default file names: <prefix>-<k>.<ext>)}; lang and
+ *   fileName are null when not given
  */
 export function renderMarkdown(text, { breaks = false, replies = null, code = null } = {}) {
   return (breaks ? withBreaks : standard).render(typeof text === 'string' ? text : '', { replies, code });
