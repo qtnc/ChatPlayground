@@ -89,6 +89,9 @@ accessibility checks". Run them only when the user asks.
   never for message content.
 - No auto-scroll, no infinite scroll; explicit pagination only.
 - No hacks for one screen reader/browser combination that degrade another.
+  Allowed (user tested, 2026-11-29): `role="text"` on non-semantic
+  elements (div, span, pre, code) so VoiceOver reads them as one piece;
+  never on elements with an important role (button, field, heading…).
   Targets: JAWS, NVDA, VoiceOver, TalkBack; Chrome, Firefox, Edge, Safari;
   desktop and mobile. User's own setup: JAWS + Chrome.
 - Minimal CSS is required (sighted users too).
