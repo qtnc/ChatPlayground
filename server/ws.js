@@ -21,6 +21,7 @@
 //                               other subscribers get the same data pushed as
 //                               userMessage. fail: not_found | busy | too_long
 //                               | invalid_request | too_many_attachments |
+//                               attachments_too_large |
 //                               attachment_not_found | unsupported_attachment
 //                               (attachments: ids of uploads, POST /attachments)
 //   stop {conversationId}       stopping {stopped: boolean}
@@ -60,10 +61,17 @@ import { messagePagination } from './views/pages.js';
 import { totalsSummary, totalsContent } from './views/totals.js';
 import { conversationTotals, contextLengthFor } from './totals.js';
 import { createI18n, parseCookies, detectLocale, detectFormatLocale, LANG_COOKIE } from './i18n.js';
+import { DEFAULTS } from './config.js';
 
 export const WS_PATH = '/ws';
 const HEARTBEAT_MS = 30_000;
-const MAX_PAYLOAD_BYTES = 1024 * 1024;
+// Incoming WebSocket messages: at least 1 MB, more when long user messages
+// are allowed (a character takes up to 6 bytes in JSON, e.g. a control
+// character escaped as \u0001).
+const MIN_PAYLOAD_BYTES = 1024 * 1024;
+export function maxPayloadBytes(config) {
+  return Math.max(MIN_PAYLOAD_BYTES, (config.maxMessageLength ?? DEFAULTS.maxMessageLength) * 6 + 64 * 1024);
+}
 
 function send(socket, message) {
   if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
@@ -84,7 +92,7 @@ function send(socket, message) {
  * @returns {{wss, chat, publish(conversationId, message): number, subscriberCount(conversationId): number, close()}}
  */
 export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, chat: givenChat = null, i18n = createI18n(), models = null } = {}) {
-  const wss = new WebSocketServer({ server: httpServer, path: WS_PATH, maxPayload: MAX_PAYLOAD_BYTES });
+  const wss = new WebSocketServer({ server: httpServer, path: WS_PATH, maxPayload: maxPayloadBytes(config) });
   const display = displayOptions(config);
   // ws re-emits the HTTP server's errors (e.g. EADDRINUSE); they are reported
   // by the HTTP server's own listener in index.js.

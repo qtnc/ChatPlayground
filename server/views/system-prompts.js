@@ -6,7 +6,8 @@
 
 import { html } from './html.js';
 import { buildUrl } from './pagination.js';
-import { MAX_NAME_LENGTH, MAX_CONTENT_LENGTH } from '../system-prompts.js';
+import { MAX_NAME_LENGTH } from '../system-prompts.js';
+import { DEFAULTS } from '../config.js';
 import { formatNumber } from './messages.js';
 
 /**
@@ -77,8 +78,9 @@ export function systemPromptPageBody(ctx, { currentName, ...options }) {
 ${systemPromptList(ctx, options)}`;
 }
 
-function errorText(ctx, code) {
-  const max = formatNumber(ctx, code === 'content_too_long' ? MAX_CONTENT_LENGTH : MAX_NAME_LENGTH);
+/** Error text of a field; maxContentLength: config maxSystemPromptLength. */
+export function systemPromptErrorText(ctx, code, maxContentLength = DEFAULTS.maxSystemPromptLength) {
+  const max = formatNumber(ctx, code === 'content_too_long' ? maxContentLength : MAX_NAME_LENGTH);
   return ctx.t(`systemPrompt.error.${code}`, { max });
 }
 
@@ -92,13 +94,14 @@ function errorText(ctx, code) {
  * @param {string} options.action
  * @param {string} options.returnUrl
  * @param {boolean} [options.dialog]
+ * @param {number} [options.maxContentLength] for the error text
  */
-export function systemPromptForm(ctx, { prompt = null, values = null, errors = {}, action, returnUrl, dialog = false }) {
+export function systemPromptForm(ctx, { prompt = null, values = null, errors = {}, action, returnUrl, dialog = false, maxContentLength }) {
   const title = prompt ? ctx.t('systemPrompt.editTitle', { name: prompt.name }) : ctx.t('systemPrompt.newTitle');
   const name = values?.name ?? prompt?.name ?? '';
   const content = values?.content ?? prompt?.content ?? '';
   const field = (id) => {
-    const error = errors[id] ? errorText(ctx, errors[id]) : null;
+    const error = errors[id] ? systemPromptErrorText(ctx, errors[id], maxContentLength) : null;
     const describedBy = [error ? `sp-${id}-error` : null, id === 'content' ? 'sp-content-help' : null].filter(Boolean).join(' ');
     return {
       attrs: html`${describedBy ? html` aria-describedby="${describedBy}"` : ''}${error ? html` aria-invalid="true"` : ''}`,

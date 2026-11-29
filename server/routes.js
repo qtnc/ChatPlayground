@@ -6,7 +6,7 @@ import { conversationTotals, contextLengthFor } from './totals.js';
 import { conversationBody, notFoundBody, errorBody, deleteConfirmBody, renameBody } from './views/pages.js';
 import { LANG_COOKIE } from './i18n.js';
 import { paginate } from './pagination.js';
-import { displayOptions } from './views/messages.js';
+import { displayOptions, formatNumber } from './views/messages.js';
 import { buildUrl } from './views/pagination.js';
 import { ChatError } from './chat.js';
 import { isValidId } from './storage/index.js';
@@ -19,6 +19,7 @@ import {
 } from './views/system-prompts.js';
 import { isModified, parseSystemPromptForm } from './system-prompts.js';
 import { cleanFileName, detectKind, clientAttachment, formatSize } from './attachments.js';
+import { DEFAULTS } from './config.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
@@ -46,14 +47,19 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   const messagesPerPage = config.messagesPerPage ?? DEFAULT_MESSAGES_PER_PAGE;
   const clientConfig = { focusOnAnswer: config.focusOnAnswer ?? 'auto' };
   const display = { ...displayOptions(config), perPage: messagesPerPage };
-  const maxAttachmentSize = config.maxAttachmentSize ?? 5 * 1024 * 1024;
-  const maxAttachments = config.maxAttachments ?? 10;
+  const limit = (key) => config[key] ?? DEFAULTS[key];
+  const maxAttachmentSize = limit('maxAttachmentSize');
+  const maxAttachments = limit('maxAttachments');
+  const maxAttachmentsTotalSize = limit('maxAttachmentsTotalSize');
+  const maxMessageLength = limit('maxMessageLength');
+  const maxTitleLength = limit('maxTitleLength');
+  const maxSystemPromptLength = limit('maxSystemPromptLength');
 
   /** Options of the file field (limits, modalities of the selected model). */
   function attachmentsOptions(req, settings, initial = []) {
     const model = models.peek(settings?.model ?? config.defaultModel);
     return {
-      maxCount: maxAttachments, maxSize: maxAttachmentSize, modalities: model?.inputModalities ?? [],
+      maxCount: maxAttachments, maxSize: maxAttachmentSize, maxTotalSize: maxAttachmentsTotalSize, modalities: model?.inputModalities ?? [],
       initial: initial.map((meta) => clientAttachment(req, meta)),
     };
   }
@@ -76,7 +82,7 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   }
 
   function send(req, res, status, options) {
-    res.status(status).type('html').send(String(layout(req, { clientConfig, ...options, i18n })));
+    res.status(status).type('html').send(String(layout(req, { clientConfig, maxTitleLength, ...options, i18n })));
   }
 
   async function sendNotFound(req, res, kind) {
@@ -143,7 +149,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const model = await promptLinesFor(req, null, settings);
     send(req, res, 200, {
       title,
-      body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model, attachments: attachmentsOptions(req, settings) }),
+      body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model, attachments: attachmentsOptions(req, settings), maxMessageLength }),
       sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
     });
   });
@@ -171,6 +177,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       pending: jobs?.isPending(conversation.id) ?? false,
       promptText: loaded.removedText ?? '',
       attachments: attachmentsOptions(req, conversation.settings, loaded.removedAttachments ?? []),
+      maxMessageLength,
       modelLine: await promptLinesFor(req, conversation.id, conversation.settings),
       totals: conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models) }),
     });
@@ -197,7 +204,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const title = req.t('rename.title');
     send(req, res, status, {
       title,
-      body: renameBody(req, { conversationId: conversation.id, value, error, returnUrl }),
+      body: renameBody(req, { conversationId: conversation.id, value, error, returnUrl, maxLength: maxTitleLength }),
       sidebar: (await sidebarFor(req, undefined)).html,
     });
   }
@@ -228,7 +235,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       if (!conversation) return sendNotFound(req, res, 'conversation');
       // The form again, with the typed value and the error.
       const value = typeof req.body?.title === 'string' ? req.body.title : '';
-      await sendRenamePage(req, res, 400, { conversation, value, error: req.t(RENAME_ERRORS[err.code] ?? 'rename.invalid'), returnUrl });
+      await sendRenamePage(req, res, 400, { conversation, value, error: req.t(RENAME_ERRORS[err.code] ?? 'rename.invalid', { max: formatNumber(req, maxTitleLength) }), returnUrl });
     }
   });
 
@@ -539,6 +546,26 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     return isValidId(pid) ? storage.getSystemPrompt(pid) : null;
   }
 
+  /** Create / edit form with the configured content limit. */
+  const promptForm = (req, options) => systemPromptForm(req, { ...options, maxContentLength: maxSystemPromptLength });
+
+  // Body limit of the create / edit forms: a character typed in the
+  // textarea takes up to 9 bytes once form-encoded (3 UTF-8 bytes, each
+  // %XX; a line end is sent as CRLF = %0D%0A), plus the name and margin.
+  // A larger body (far beyond the limit) is answered with the form and a
+  // content_too_long error, without the typed text (not received).
+  const promptFormBody = express.urlencoded({ extended: false, limit: maxSystemPromptLength * 9 + 16 * 1024 });
+  function systemPromptBody(req, res, next) {
+    promptFormBody(req, res, (err) => {
+      if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+        req.body = {};
+        req.bodyTooLarge = true;
+        return next();
+      }
+      next(err);
+    });
+  }
+
   async function sendSystemPromptPage(req, res, status, body) {
     send(req, res, status, { title: req.t('systemPrompt.title'), body, sidebar: (await sidebarFor(req, undefined)).html });
   }
@@ -549,9 +576,9 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const options = { prompt, action: req.path, returnUrl: safeReturnUrl(req.query.return) };
     if (req.query.fragment === '1') {
       res.set('Cache-Control', 'no-store');
-      return res.type('html').send(String(systemPromptForm(req, { ...options, dialog: true })));
+      return res.type('html').send(String(promptForm(req, { ...options, dialog: true })));
     }
-    await sendSystemPromptPage(req, res, 200, systemPromptForm(req, options));
+    await sendSystemPromptPage(req, res, 200, promptForm(req, options));
   }
 
   async function saveSystemPromptForm(req, res) {
@@ -560,11 +587,17 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const prompt = id === null ? null : await findSystemPrompt(id);
     if (id !== null && !prompt) return json ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'page');
     const returnUrl = safeReturnUrl(req.body?.return);
-    const { value, errors, values } = parseSystemPromptForm(req.body, await storage.listSystemPrompts(), id);
+    if (req.bodyTooLarge) {
+      const values = { name: prompt?.name ?? '', content: prompt?.content ?? '' };
+      const options = { prompt, values, errors: { content: 'content_too_long' }, action: req.path, returnUrl: '/' };
+      if (json) return res.status(413).json({ error: 'invalid', fields: ['content'], html: String(promptForm(req, { ...options, dialog: true })) });
+      return sendSystemPromptPage(req, res, 413, promptForm(req, options));
+    }
+    const { value, errors, values } = parseSystemPromptForm(req.body, await storage.listSystemPrompts(), id, { maxContentLength: maxSystemPromptLength });
     if (Object.keys(errors).length) {
       const options = { prompt, values, errors, action: req.path, returnUrl };
-      if (json) return res.status(400).json({ error: 'invalid', fields: Object.keys(errors), html: String(systemPromptForm(req, { ...options, dialog: true })) });
-      return sendSystemPromptPage(req, res, 400, systemPromptForm(req, options));
+      if (json) return res.status(400).json({ error: 'invalid', fields: Object.keys(errors), html: String(promptForm(req, { ...options, dialog: true })) });
+      return sendSystemPromptPage(req, res, 400, promptForm(req, options));
     }
     const saved = await storage.saveSystemPrompt({ id, ...value });
     if (!json) return res.redirect(303, returnUrl);
@@ -573,8 +606,8 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
 
   router.get('/system-prompts/new', systemPromptFormPage);
   router.get('/system-prompts/:pid/edit', systemPromptFormPage);
-  router.post('/system-prompts/new', form, saveSystemPromptForm);
-  router.post('/system-prompts/:pid/edit', form, saveSystemPromptForm);
+  router.post('/system-prompts/new', systemPromptBody, saveSystemPromptForm);
+  router.post('/system-prompts/:pid/edit', systemPromptBody, saveSystemPromptForm);
 
   router.get('/system-prompts/:pid/delete', async (req, res) => {
     const prompt = await findSystemPrompt(req.params.pid);

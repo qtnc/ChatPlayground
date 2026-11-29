@@ -14,6 +14,7 @@ import { snapshotOf } from './system-prompts.js';
 import { unsupportedKinds, attachmentIds, clientAttachment } from './attachments.js';
 import { isValidId } from './storage/index.js';
 import { extractGenerated } from './generated.js';
+import { DEFAULTS } from './config.js';
 
 /**
  * Output modalities to ask for: only for a model listing image output
@@ -26,14 +27,12 @@ export function requestModalities(model) {
   return out.includes('text') ? ['image', 'text'] : ['image'];
 }
 
-export const MAX_MESSAGE_LENGTH = 200_000;
-export const MAX_TITLE_LENGTH = 200;
 
 export class ChatError extends Error {
   /**
    * code: invalid_request | not_found | busy | too_long | empty_title |
-   * unknown_prompt | too_many_attachments | attachment_not_found |
-   * unsupported_attachment
+   * unknown_prompt | too_many_attachments | attachments_too_large |
+   * attachment_not_found | unsupported_attachment
    */
   constructor(code, message = code) {
     super(message);
@@ -105,7 +104,10 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   const display = displayOptions(config);
   const locks = new Map(); // conversationId -> tail promise
   const finishing = new Set(); // promises of jobs not fully handled yet
-  const maxAttachments = config.maxAttachments ?? 10;
+  const maxAttachments = config.maxAttachments ?? DEFAULTS.maxAttachments;
+  const maxAttachmentsTotalSize = config.maxAttachmentsTotalSize ?? DEFAULTS.maxAttachmentsTotalSize;
+  const maxMessageLength = config.maxMessageLength ?? DEFAULTS.maxMessageLength;
+  const maxTitleLength = config.maxTitleLength ?? DEFAULTS.maxTitleLength;
 
   /** Contents of every attachment of the messages: id -> Buffer (missing: absent). */
   async function loadFiles(conversationId, messages) {
@@ -140,7 +142,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     }
     if (attachments.length > maxAttachments) throw new ChatError('too_many_attachments');
     if (typeof text !== 'string' || (!text.trim() && !attachments.length)) throw new ChatError('invalid_request', 'Empty message');
-    if (text.length > MAX_MESSAGE_LENGTH) throw new ChatError('too_long');
+    if (text.length > maxMessageLength) throw new ChatError('too_long');
     if (conversationId !== null && typeof conversationId !== 'string') throw new ChatError('invalid_request');
 
     const created = conversationId === null;
@@ -175,6 +177,9 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         if (!meta) throw new ChatError('attachment_not_found');
         metas.push(meta);
       }
+      if (metas.reduce((sum, m) => sum + (m.size ?? 0), 0) > maxAttachmentsTotalSize) {
+        throw new ChatError('attachments_too_large');
+      }
       if (unsupportedKinds(metas, models?.peek(conversation.settings.model)?.inputModalities).length) {
         throw new ChatError('unsupported_attachment');
       }
@@ -185,7 +190,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
           throw new ChatError('attachment_not_found'); // e.g. sent from another tab meanwhile
         }
       }
-      if (created) conversation.title = makeTitle(text.trim() ? text : metas.map((m) => m.name).join(' '), config.titleWords);
+      if (created) conversation.title = makeTitle(text.trim() ? text : metas.map((m) => m.name).join(' '), config.titleWords, Math.min(80, maxTitleLength));
 
       const userMessage = { role: 'user', content: text, date: now };
       if (metas.length) userMessage.attachments = metas.map(storedAttachment);
@@ -362,7 +367,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     if (typeof conversationId !== 'string' || typeof title !== 'string') throw new ChatError('invalid_request');
     const clean = title.replace(/\s+/g, ' ').trim();
     if (!clean) throw new ChatError('empty_title');
-    if (clean.length > MAX_TITLE_LENGTH) throw new ChatError('too_long');
+    if (clean.length > maxTitleLength) throw new ChatError('too_long');
     return withLock(conversationId, async () => {
       const conversation = await storage.getConversation(conversationId);
       if (!conversation) throw new ChatError('not_found');
@@ -396,7 +401,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     if (!original) throw new ChatError('not_found');
     if (index >= original.messages.length) throw new ChatError('invalid_request');
     const now = new Date().toISOString();
-    const title = titleOf(original.title ?? '').slice(0, MAX_TITLE_LENGTH);
+    const title = titleOf(original.title ?? '').slice(0, maxTitleLength);
     const conversation = {
       id: randomUUID(),
       title,

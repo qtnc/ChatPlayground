@@ -51,6 +51,10 @@ test('clear errors', () => {
     [{ apiKeyFile: 'test.key', sessionIdField: false }, /"sessionIdField"/],
     [{ apiKeyFile: 'test.key', assistantMessages: 'clean' }, /"assistantMessages"/],
     [{ apiKeyFile: 'test.key', maxTokensField: 'maxTokens' }, /"maxTokensField"/],
+    [{ apiKeyFile: 'test.key', maxSystemPromptLength: 0 }, /"maxSystemPromptLength"/],
+    [{ apiKeyFile: 'test.key', maxMessageLength: '1000' }, /"maxMessageLength"/],
+    [{ apiKeyFile: 'test.key', maxTitleLength: 5000 }, /"maxTitleLength"/],
+    [{ apiKeyFile: 'test.key', maxAttachmentsTotalSize: 1.5 }, /"maxAttachmentsTotalSize"/],
   ];
   for (const [config, pattern] of cases) {
     const dir = tempProject(config);

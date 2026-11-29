@@ -278,3 +278,11 @@ accessibility checks". Run them only when the user asks.
   transcript. Displayed after the content: list with download links,
   images (alt "Generated image N"), `<audio controls>` + transcript.
   OpenRouter audio output needs streaming: not supported.
+- Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
+  `maxMessageLength`, `maxTitleLength` (characters),
+  `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`
+  (per message). Read as `config.x ?? DEFAULTS.x`; never hard-code a
+  limit. Body parsers must accept what the validation accepts (system
+  prompt forms: own parser, 9 bytes per character); WebSocket
+  maxPayload follows `maxMessageLength`. Error and help texts name the
+  limit.

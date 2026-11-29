@@ -9,6 +9,7 @@ import { formatDate } from './messages.js';
 import { modelDialog } from './models.js';
 import { parametersDialog } from './parameters.js';
 import { systemPromptDialog } from './system-prompts.js';
+import { DEFAULTS } from '../config.js';
 
 /**
  * Language menu, built like the conversation options: <details> whose
@@ -85,12 +86,12 @@ export function sidebarItem(ctx, c, { current = false, cpage = 1, returnUrl = '/
  * conversation is filled in by app.js). Without JavaScript the links lead
  * to the rename and confirmation pages instead.
  */
-export function optionDialogs(ctx) {
+export function optionDialogs(ctx, { maxTitleLength = DEFAULTS.maxTitleLength } = {}) {
   return html`<dialog id="rename-dialog" class="confirm-dialog" aria-labelledby="rename-dialog-heading">
 <h1 id="rename-dialog-heading">${ctx.t('rename.title')}</h1>
 <form id="rename-dialog-form" method="post" action="" novalidate>
 <label for="rename-dialog-title">${ctx.t('rename.label')}</label>
-<input type="text" id="rename-dialog-title" name="title" maxlength="200" autocomplete="off" autofocus>
+<input type="text" id="rename-dialog-title" name="title" maxlength="${maxTitleLength}" autocomplete="off" autofocus>
 <p id="rename-dialog-error" class="field-error" role="alert" hidden></p>
 <div class="dialog-actions">
 <button type="submit">${ctx.t('rename.submit')}</button>
@@ -146,9 +147,10 @@ ${hrefFor ? renderPagination(req, pagination, { label: req.t('pagination.convers
  *   page (null = new conversation), sent by app.js in its WebSocket hello;
  *   undefined on other pages (no WebSocket)
  * @param {object} [options.clientConfig] settings for app.js (JSON in the page)
+ * @param {number} [options.maxTitleLength] title field of the rename dialog
  * @param {object} options.i18n i18n instance (languages, client strings)
  */
-export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, i18n }) {
+export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, maxTitleLength, i18n }) {
   const appName = req.t('app.name');
   return html`<!doctype html>
 <html lang="${req.locale}">
@@ -174,7 +176,7 @@ ${sidebarHtml}
 ${body}
 <div id="live-status" class="live-status" role="status"></div>
 </main>
-${sidebarHtml ? optionDialogs(req) : ''}
+${sidebarHtml ? optionDialogs(req, { maxTitleLength }) : ''}
 ${hasPrompt ? html`${modelDialog(req)}
 ${parametersDialog(req)}
 ${systemPromptDialog(req)}` : ''}

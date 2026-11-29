@@ -7,8 +7,9 @@
 // not change the conversation; it then shows a notice offering to apply the
 // new version (isModified).
 
+import { DEFAULTS } from './config.js';
+
 export const MAX_NAME_LENGTH = 100;
-export const MAX_CONTENT_LENGTH = 100_000;
 
 /** Fence info string of suggested replies (see markdown.js). */
 export const BUTTONS_FENCE = 'buttons';
@@ -59,11 +60,14 @@ export function isModified(snapshot, original) {
  * @param {object} body form fields {name, content}
  * @param {Array} existing stored prompts (names must be unique)
  * @param {string|null} id prompt being edited (null when creating)
+ * @param {object} [options]
+ * @param {number} [options.maxContentLength] characters (config
+ *   maxSystemPromptLength)
  * @returns {{value: {name, content}, errors: object, values: {name, content}}}
  *   errors: field -> code (name_empty | name_too_long | name_taken |
  *   content_empty | content_too_long); values: texts as typed
  */
-export function parseSystemPromptForm(body, existing = [], id = null) {
+export function parseSystemPromptForm(body, existing = [], id = null, { maxContentLength = DEFAULTS.maxSystemPromptLength } = {}) {
   const rawName = typeof body?.name === 'string' ? body.name : '';
   const rawContent = typeof body?.content === 'string' ? body.content : '';
   // Browsers send CRLF line ends from a textarea.
@@ -74,6 +78,6 @@ export function parseSystemPromptForm(body, existing = [], id = null) {
   else if (name.length > MAX_NAME_LENGTH) errors.name = 'name_too_long';
   else if (existing.some((p) => p.id !== id && p.name.localeCompare(name, undefined, { sensitivity: 'base' }) === 0)) errors.name = 'name_taken';
   if (!content.trim()) errors.content = 'content_empty';
-  else if (content.length > MAX_CONTENT_LENGTH) errors.content = 'content_too_long';
+  else if (content.length > maxContentLength) errors.content = 'content_too_long';
   return { value: { name, content }, errors, values: { name: rawName, content } };
 }

@@ -1,10 +1,11 @@
 // Page bodies (content of <main>). Wrapped by layout() in routes.js.
 
 import { html } from './html.js';
-import { renderMessages } from './messages.js';
+import { renderMessages, formatNumber } from './messages.js';
 import { renderPagination, buildUrl } from './pagination.js';
 import { totalsBlock } from './totals.js';
 import { formatSize } from '../attachments.js';
+import { DEFAULTS } from '../config.js';
 
 /**
  * Pagination of the messages, rendered above ("top") and below ("bottom")
@@ -45,10 +46,12 @@ export function messagePagination(ctx, p, { conversationId, cpage = 1, position 
  * @param {object|null} [options.totals] conversationTotals() result (block
  *   at the end of the prompt options, hidden without answers)
  * @param {object} [options.attachments] file field (see attachmentsField)
+ * @param {number} [options.maxMessageLength] characters (checked by app.js
+ *   before sending, and by the server)
  */
 export function conversationBody(req, {
   title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1, modelLine = '', totals = null,
-  attachments = {},
+  attachments = {}, maxMessageLength = DEFAULTS.maxMessageLength,
 }) {
   const p = pagination ?? { page: 1, pageCount: 1, perPage: 20, total: 0, start: 0, end: 0 };
   const nav = (position) => messagePagination(req, p, { conversationId, cpage, position });
@@ -59,7 +62,7 @@ ${renderMessages(req, messages, p.start, p.end, { ...display, conversationId })}
 <div id="pagination-bottom">${nav('bottom')}</div>
 <p id="new-messages-notice" class="notice" hidden></p>
 <p id="waiting-notice" class="notice waiting-notice"${pending ? '' : html` hidden`}>${req.t('prompt.waiting')}</p>
-<form id="prompt-form" class="prompt-form" method="post" action="#">
+<form id="prompt-form" class="prompt-form" method="post" action="#" data-max-length="${maxMessageLength}" data-max-length-text="${formatNumber(req, maxMessageLength)}">
 <label for="prompt">${req.t('prompt.label')}</label>
 <textarea id="prompt" name="text" rows="4" aria-describedby="prompt-help">
 ${promptText}</textarea>
@@ -82,17 +85,21 @@ ${totalsBlock(req, totals)}
  * @param {object} options
  * @param {number} [options.maxCount] files per message
  * @param {number} [options.maxSize] bytes per file
+ * @param {number} [options.maxTotalSize] bytes for all the files of a message
  * @param {string[]} [options.modalities] input modalities of the selected
  *   model ([] = unknown: every kind accepted)
  * @param {Array} [options.initial] clientAttachment()s listed at load
  *   (attachments of an interrupted request)
  */
-export function attachmentsField(req, { maxCount = 10, maxSize = 5 * 1024 * 1024, modalities = [], initial = [] } = {}) {
+export function attachmentsField(req, {
+  maxCount = DEFAULTS.maxAttachments, maxSize = DEFAULTS.maxAttachmentSize, maxTotalSize = DEFAULTS.maxAttachmentsTotalSize, modalities = [], initial = [],
+} = {}) {
   const sizeText = formatSize(req, maxSize);
-  return html`<div id="attachments" class="attachments" hidden data-max-count="${maxCount}" data-max-size="${maxSize}" data-max-size-text="${sizeText}" data-modalities="${modalities.join(',')}" data-initial="${JSON.stringify(initial)}">
+  const totalText = formatSize(req, maxTotalSize);
+  return html`<div id="attachments" class="attachments" hidden data-max-count="${maxCount}" data-max-size="${maxSize}" data-max-size-text="${sizeText}" data-max-total-size="${maxTotalSize}" data-max-total-size-text="${totalText}" data-modalities="${modalities.join(',')}" data-initial="${JSON.stringify(initial)}">
 <label for="attachment-input">${req.t('attachments.label')}</label>
 <input type="file" id="attachment-input" multiple aria-describedby="attachment-help attachment-error">
-<p id="attachment-help" class="help">${req.t('attachments.help', { n: maxCount, size: sizeText })}</p>
+<p id="attachment-help" class="help">${req.t('attachments.help', { n: maxCount, size: sizeText, total: totalText })}</p>
 <p id="attachment-error" class="field-error" hidden></p>
 <p id="attachment-list-title" class="attachments-title" hidden></p>
 <ul id="attachment-list" class="attachment-list" aria-labelledby="attachment-list-title" hidden></ul>
@@ -134,14 +141,14 @@ export function deleteConfirmBody(req, { conversationId, title, returnUrl }) {
  * Rename page (used without JavaScript; app.js uses a modal dialog).
  * @param {object} req
  * @param {object} options {conversationId, value (field content),
- *   error (message or null), returnUrl}
+ *   error (message or null), returnUrl, maxLength (characters)}
  */
-export function renameBody(req, { conversationId, value, error = null, returnUrl }) {
+export function renameBody(req, { conversationId, value, error = null, returnUrl, maxLength = DEFAULTS.maxTitleLength }) {
   return html`<h1>${req.t('rename.title')}</h1>
 <form method="post" action="/c/${conversationId}/rename">
 <input type="hidden" name="return" value="${returnUrl}">
 <label for="rename-title">${req.t('rename.label')}</label>
-<input type="text" id="rename-title" name="title" value="${value}" required maxlength="200"${error ? html` aria-invalid="true" aria-describedby="rename-error"` : ''}>
+<input type="text" id="rename-title" name="title" value="${value}" required maxlength="${maxLength}"${error ? html` aria-invalid="true" aria-describedby="rename-error"` : ''}>
 ${error ? html`<p id="rename-error" class="field-error">${error}</p>` : ''}
 <div class="dialog-actions">
 <button type="submit">${req.t('rename.submit')}</button>

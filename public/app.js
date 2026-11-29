@@ -295,9 +295,13 @@
     const maxCount = Number(box.dataset.maxCount) || 10;
     const maxSize = Number(box.dataset.maxSize) || 5 * 1024 * 1024;
     const maxSizeText = box.dataset.maxSizeText || '';
+    const maxTotalSize = Number(box.dataset.maxTotalSize) || 20 * 1024 * 1024;
+    const maxTotalSizeText = box.dataset.maxTotalSizeText || '';
     let modalities = (box.dataset.modalities || '').split(',').filter(Boolean);
     const items = new Map(); // id -> attachment (server's clientAttachment)
     let uploads = 0;
+    let uploadingSize = 0; // bytes of the uploads in progress
+    const listedSize = () => [...items.values()].reduce((sum, a) => sum + (Number(a.size) || 0), 0);
 
     const accepted = (a) => !modalities.length || !MODALITY_OF_KIND[a.kind] || modalities.includes(MODALITY_OF_KIND[a.kind]);
     const refused = () => [...items.values()].filter((a) => !accepted(a));
@@ -395,8 +399,13 @@
           errors.push(t('attachmentEmpty', { name: file.name }));
           continue;
         }
+        if (listedSize() + uploadingSize + file.size > maxTotalSize) {
+          errors.push(t('attachmentOverTotal', { name: file.name, size: maxTotalSizeText }));
+          continue;
+        }
         uploads++;
-        pending.push(upload(file).then((a) => ({ a }), (err) => ({ err, file })).finally(() => { uploads--; }));
+        uploadingSize += file.size;
+        pending.push(upload(file).then((a) => ({ a }), (err) => ({ err, file })).finally(() => { uploads--; uploadingSize -= file.size; }));
       }
       // Uploads run in parallel; the list keeps the order of the selection.
       for (const { a, err, file } of await Promise.all(pending)) {
@@ -438,6 +447,7 @@
 
     return {
       ids: () => [...items.keys()],
+      maxTotalSizeText,
       /** Names of non-text files among these ids. */
       names: (ids) => ids.map((id) => items.get(id)).filter((a) => a && a.kind !== 'text').map((a) => a.name),
       /** Why the files cannot be sent now, or null. */
@@ -708,6 +718,11 @@
         announce(t('emptyMessage'));
         return;
       }
+      const maxLength = Number(form.dataset.maxLength) || 0;
+      if (maxLength && text.length > maxLength) {
+        announce(t('tooLong', { max: form.dataset.maxLengthText || String(maxLength), n: text.length }));
+        return;
+      }
       const problem = files.length ? attachmentsUi.problem() : null;
       if (problem) {
         announce(problem);
@@ -744,10 +759,14 @@
         const key = {
           busy: 'busy', too_long: 'tooLong', not_found: 'conversationNotFound', disconnected: 'notConnected',
           too_many_attachments: 'attachmentTooMany', attachment_not_found: 'attachmentNotFound', unsupported_attachment: 'attachmentsUnsupported',
+          attachments_too_large: 'attachmentsTooLarge',
         }[err.code] ?? 'sendFailed';
         // Refused by the server although accepted here (models list changed).
         const names = attachmentsUi?.names(files).join(', ') ?? '';
-        announce(t(key, { n: Number(document.getElementById('attachments')?.dataset.maxCount) || 10, names }));
+        announce(t(key, {
+          n: Number(document.getElementById('attachments')?.dataset.maxCount) || 10, names,
+          max: form.dataset.maxLengthText || '', size: attachmentsUi?.maxTotalSizeText ?? '',
+        }));
       } finally {
         sending = false;
       }

@@ -29,9 +29,16 @@ export const DEFAULTS = Object.freeze({
   sessionIdField: 'session_id',
   assistantMessages: 'raw',
   maxTokensField: 'max_tokens',
-  // File attachments: maximum size of one file (bytes), files per message.
+  // Length limits (characters): system prompt content, user message,
+  // conversation title.
+  maxSystemPromptLength: 100_000,
+  maxMessageLength: 200_000,
+  maxTitleLength: 200,
+  // File attachments: maximum size of one file (bytes), files per message,
+  // total size of the files of one message (bytes).
   maxAttachmentSize: 5 * 1024 * 1024,
   maxAttachments: 10,
+  maxAttachmentsTotalSize: 20 * 1024 * 1024,
   // Code blocks: open by default up to this many lines (0 = always
   // collapsed); syntax highlighting of blocks with a known language.
   codeBlockOpenLines: 20,
@@ -117,8 +124,12 @@ function validate(cfg) {
   if (!ASSISTANT_MESSAGE_MODES.includes(cfg.assistantMessages)) {
     throw new ConfigError(`"assistantMessages" must be one of: ${ASSISTANT_MESSAGE_MODES.join(', ')}.`);
   }
+  checkPositiveInt(cfg, 'maxSystemPromptLength', 10_000_000);
+  checkPositiveInt(cfg, 'maxMessageLength', 10_000_000);
+  checkPositiveInt(cfg, 'maxTitleLength', 1000);
   checkPositiveInt(cfg, 'maxAttachmentSize', 100 * 1024 * 1024);
   checkPositiveInt(cfg, 'maxAttachments', 100);
+  checkPositiveInt(cfg, 'maxAttachmentsTotalSize', 1024 * 1024 * 1024);
   if (!Number.isInteger(cfg.codeBlockOpenLines) || cfg.codeBlockOpenLines < 0 || cfg.codeBlockOpenLines > 100000) {
     throw new ConfigError(`"codeBlockOpenLines" must be an integer between 0 and 100000 (got ${JSON.stringify(cfg.codeBlockOpenLines)}).`);
   }

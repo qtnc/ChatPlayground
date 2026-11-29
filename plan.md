@@ -861,6 +861,22 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   re-sent as its transcript. Mock keywords `#image`, `#badimage`,
   `#audio`. Audio output with OpenRouter would need server-side
   streaming + PCM16 to WAV: not done (possible later step).
+- 2026-11-29 — Adjustment (user report + request): a 45 KB system prompt
+  could not be saved: every form used `express.urlencoded` limited to
+  16 kB, far below the 100 000 characters accepted by the validation.
+  The create / edit forms now have their own parser, limited to
+  9 bytes per allowed character + 16 kB (a form-encoded accented
+  character takes 9 bytes); a larger body gets the form back with the
+  content_too_long error (413, typed text not received). New config
+  options: `maxSystemPromptLength` (100 000), `maxMessageLength`
+  (200 000; app.js checks before sending; WebSocket maxPayload grows
+  with it, 6 bytes per character, at least 1 MB), `maxTitleLength`
+  (200; rename dialog/page maxlength, rename errors and the branch
+  title; automatic titles keep at most 80), `maxAttachmentsTotalSize`
+  (20 MB per message; checked by app.js on selection and by chat.send:
+  `attachments_too_large`); `maxAttachmentSize` and `maxAttachments`
+  already existed. Error and help texts name the limits. Tests in
+  `test/limits.test.js`; 171/171. Checked in the browser pane (mock).
 
 ## 0. Architecture overview
 
