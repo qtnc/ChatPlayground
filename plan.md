@@ -38,8 +38,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   attachments; added on 2026-11-28 at the user's request). Step 20's
   real image request done (free Nvidia vision model). Step 16 skipped.
 - **Step 21 done** (generated files, code block improvements, syntax
-  highlighting; 2026-11-29). No step scheduled next: see "Later /
-  optional". A real image generation request is still to do, with the
+  highlighting; 2026-11-29). **Next: step 22** (generated titles),
+  then 23 (tool loop and workspace file tools) and 24 (workspace
+  pages, to detail first); planned with the user's answers on
+  2026-11-29. A real image generation request is still to do, with the
   user's agreement (paid models only).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
@@ -877,6 +879,19 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   `attachments_too_large`); `maxAttachmentSize` and `maxAttachments`
   already existed. Error and help texts name the limits. Tests in
   `test/limits.test.js`; 171/171. Checked in the browser pane (mock).
+- 2026-11-29 — Steps 22 (generated titles, optional `titleModel`,
+  first-words title kept as immediate title and fallback) and 23
+  (workspace files: pages for the user, tool loop, list / read / write /
+  append / edit tools, memory paragraph in the system prompt) drafted
+  at the user's request, with open questions; nothing implemented.
+- 2026-11-29 — User answers: title request after the first answer, no
+  announcement, cost in the totals, "Generate a title" link in the
+  options menu. Workspace: shared, limits in the config, flat list,
+  per-conversation setting off / read / write inherited, finished
+  rounds kept after an error, the model calls `list_files` itself (no
+  list in the system prompt), rename / delete without version history.
+  Order reversed: step 23 = tool loop + tools + storage, step 24 =
+  pages + attaching a workspace file to a message.
 
 ## 0. Architecture overview
 
@@ -1576,6 +1591,231 @@ refused, shown as a notice. Code highlighting colours have a contrast of
 at least 5.7:1 in both modes. Not done: a real image request (no free
 image model in the last /models list; needs the user's agreement).
 
+### Step 22 — Generated titles
+
+User request (2026-11-29): optionally generate the title of a new
+conversation from its first message with a small model, instead of the
+first words. The first-words title (`makeTitle`) stays: it is the
+immediate title, the fallback and the only one when the option is off.
+User decisions (2026-11-29): request after the first answer; no
+announcement, but the H1 and `<title>` must be updated correctly; cost
+added to the totals; a "Generate a title" link in the options menu.
+
+Tasks:
+- [ ] Config (in `DEFAULTS`, validation, `config.example.json`):
+      `titleModel` (`null` = feature off, default), `titleMaxTokens`
+      (default 30), `titleExtraBody` (e.g. to turn reasoning off:
+      reasoning models may spend all tokens thinking and return no
+      content). Same provider, key and compat options as the chat.
+      The instruction sent to the title model is fixed in the code
+      (English: "a title of at most N words in the language of the
+      message, no quotes, no final punctuation"), not a UI string.
+- [ ] Flow: the conversation gets the first-words title at once
+      (unchanged); after the first answer is stored, a title request
+      runs in the background, outside the job manager (never blocks
+      sending, stop or the busy state; the next message can be sent
+      meanwhile). Sent: the first user message text only (attachments:
+      their names), truncated to a few thousand characters.
+- [ ] Result cleaning: first line only, quotes / Markdown / final
+      punctuation removed, spaces collapsed, capped at `maxTitleLength`
+      and the 80-character cap of automatic titles; empty or failed
+      result = keep the current title (logged, never shown as an error).
+- [ ] Never overwrite a title the user chose: the conversation records
+      `titleSource: "words" | "model" | "user"` (rename sets `user`;
+      branch keeps the original's title and source; missing = `words`).
+      The automatic generation applies its result only while the source
+      is still `words`, checked under the conversation lock when the
+      result arrives.
+- [ ] Applying it goes through the rename path (`renamed` ws message:
+      sidebar link, options label, H1 `#conversation-title` and
+      `document.title` in every tab, `applyRename()` in app.js) without
+      moving the focus, without announcement, without changing
+      `updatedAt`. Check: tab still on `/` when the answer arrives, an
+      open rename dialog (its field is not changed under the user),
+      pages rendered later get the new title from the server.
+- [ ] Cost: the title request's usage and cost stored in the
+      conversation (`titleUsage`, summed over generations), added to
+      the totals cost (not to answers, tokens or context); totals
+      refreshed (`totals` ws request) when a title arrives.
+- [ ] "Generate a title" link in the conversation options menu (only
+      when `titleModel` is set): without JavaScript a POST form (page
+      like the rename page, redirect to `return`); with JavaScript
+      posted with fetch, status announced ("Generating the title…",
+      then "Title: …" or the error, through `announce()`, since the
+      user asked for it). Always applies its result (sets
+      `titleSource: "model"`), from the first user message as above.
+- [ ] Mock: the title request is recognised (its instruction) and
+      answered with a short fixed title built from the message;
+      keyword `#titlefail` makes it fail, `#titleslow` delays it.
+- [ ] Strings in both locales; README (option, cost, recommended small
+      non-reasoning model).
+- [ ] Tests: cleaning, fallback, user rename wins (also a rename while
+      the request runs), option off = no request, cost in the totals,
+      menu link and route with and without JS.
+
+**Done when**: with the mock, a new conversation first shows the
+first-words title, then after the answer the generated title in the
+sidebar, H1 and `<title>` of every open tab, focus unchanged; a rename
+before the title arrives is kept; "Generate a title" works with and
+without JavaScript; with `titleModel: null` no request is made and the
+link is absent; a failed title request keeps the title; the totals
+include the title cost; tests pass. One short real request, only if the
+user agrees.
+
+### Step 23 — Tool loop and workspace file tools
+
+User request (2026-11-29): a file storage space and agent tools to list,
+read and write files in it: a memory shared between conversations, and
+long Markdown documents written by the model that the user can download
+or work on at the same time. No advanced coding features. Split in two
+steps (user decision): this step = tool loop + tools + workspace
+storage; step 24 = pages to manage the workspace.
+
+How other chat apps do it (for reference): the tools are simple, the
+work is around them. The Claude API "memory" tool gives a `/memories`
+directory with view / create / str_replace / insert / delete / rename
+commands; Claude Code's Read / Write / Edit (exact string replacement)
+are the same idea. ChatGPT canvas uses create / update (pattern
+replacement) on one document; its memory is a list of short notes
+injected into the context. What matters: an edit tool (rewriting a
+long document costs all its output tokens and hits the output limit;
+long documents are written in parts), reading in parts, telling the
+model that the space exists, a bounded tool loop (each round is a
+request: quota, cost), names confined to the space, and clean failures
+when the user changed a file meanwhile.
+
+User decisions (2026-11-29): one shared workspace, max file count and
+total size in the config from the start; flat list (folders maybe
+later); per-conversation setting off / read only / read and write,
+inherited by new conversations like the other settings; after an error
+or stop, finished rounds are kept; no file list in the system prompt
+(the model calls `list_files` itself); rename and delete offered, no
+version history.
+
+Tasks:
+- [ ] Workspace storage through the storage interface (`listFiles`,
+      `getFile`, `saveFile`, `appendFile`, `renameFile`, `deleteFile`),
+      stored under `<dataDir>/workspace/`, never read directly by other
+      modules. Each file has a version (content hash) returned by reads,
+      for the conflict checks of step 24. Writes serialised (one lock
+      for the workspace).
+- [ ] Names: flat, letters (any script), digits, space, `-_.`, one
+      extension from a whitelist (`.md`, `.txt`, `.json`, `.csv`,
+      `.html`, `.xml`, `.yaml`, `.yml`…); no `/`, `\`, `..`, leading
+      dot, control characters, reserved Windows names; case-insensitive
+      uniqueness (Windows). UTF-8 text only.
+- [ ] Config (`DEFAULTS`, validation, `config.example.json`):
+      `maxWorkspaceFiles` (default 100), `maxWorkspaceSize` (total,
+      default 10 MB), `maxWorkspaceFileSize` (default 1 MB),
+      `maxToolRounds` (default 10), `maxToolReadChars` (what one
+      `read_file` returns, default 50 000).
+- [ ] Setting `fileTools`: `off` (default) | `read` | `write`, stored in
+      the conversation settings and the last settings (new conversations
+      inherit it). Link "File tools: Off" near the model / parameters
+      links in `#prompt-options`, opening a small modal dialog (choice
+      list like the system prompts; page without JavaScript). Shown only
+      when the selected model supports tools (`model.tools`); when it
+      does not, tools are not sent (the stored value is kept, like
+      parameters).
+- [ ] Tools (OpenAI function format, English descriptions; only the
+      first two in `read` mode):
+      `list_files` → names, sizes, dates, and the limits left;
+      `read_file {name, offset?, limit?}` → lines from offset (1-based),
+      total line count, truncated at `maxToolReadChars` with a note;
+      `write_file {name, content}` → create or replace;
+      `append_file {name, content}`;
+      `edit_file {name, old_text, new_text}` → exact match, must be
+      unique, error otherwise;
+      `rename_file {name, new_name}`, `delete_file {name}`.
+      Results: short JSON; errors as text the model can act on ("file
+      not found", "old_text found 3 times", "limit reached: 100 files").
+      Invalid JSON arguments = error result, not a crash.
+- [ ] Short fixed paragraph appended to the system prompt sent upstream
+      (not to the stored snapshot) when tools are sent: there is a
+      persistent workspace shared between conversations, call
+      `list_files` to see it, read relevant files before answering,
+      write long documents in parts (`write_file` then `append_file`),
+      prefer `edit_file` for changes. No file list (user decision).
+- [ ] Tool loop in the job (`chat.js` / `llm.js`): when the answer has
+      `tool_calls`, run them in order, store the assistant message
+      (raw, with `tool_calls`) and one `role: "tool"` message per call
+      (`tool_call_id`, content = result; our metadata: tool name, short
+      summary, error flag), request again; at most `maxToolRounds`
+      rounds, the last one sent with `tool_choice: "none"` so a text
+      answer comes back. Stop is checked between rounds and between
+      tool calls. Each round is stored as soon as it is done (a page
+      rendered meanwhile shows the rounds done so far plus the waiting
+      state).
+- [ ] `assistantMessages: "standard"` already keeps `tool_calls` /
+      `tool_call_id`; check Groq-style answers too.
+- [ ] Error / stop after at least one finished round: the user message
+      and the finished rounds are kept (user decision), the error or
+      stopped notice is shown as today, the text is not put back in the
+      textarea. Without any finished round: unchanged rule (message
+      removed, text and attachments put back). A conversation may then
+      end with a `tool` message: the next request must still be valid
+      (check with the mock and once for real); the interrupted-request
+      repair on display must not remove these rounds.
+- [ ] Display: one displayed message per exchange (decision: group for
+      display, keep separate in storage): H2 "N. assistant, date" for
+      the group, reasoning, a collapsed `<details>` "Actions (3)" before
+      the content, one line per tool call ("Listed the files", "Read
+      memory.md, lines 1–40", "Wrote notes.md (12 KB)", "Edit of
+      plan.md failed: text not found"), then the final content and the
+      details block with summed tokens / cost / duration and the number
+      of requests. Message numbering, pagination (`messagesPerPage`),
+      branch indexes and totals count displayed messages; check every
+      user of message indexes (`renderMessageAt`, pagination, branch,
+      totals, copy source).
+- [ ] Branch copies the rounds (workspace files are shared, not copied).
+- [ ] Live notification `workspace` (published to all sockets) when a
+      file changes, for step 24's pages (no UI yet).
+- [ ] Mock: a model with `tools`; keywords `#tool-list`, `#tool-read`,
+      `#tool-write`, `#tool-append`, `#tool-edit`, `#tool-rename`,
+      `#tool-delete`, `#tool-error` (bad arguments), `#tool-loop`
+      (never stops: round limit) answering with `tool_calls`, then a
+      final text answer summarising the tool results once they come
+      back; `#slow` still works per round (stop between rounds).
+- [ ] Strings in both locales; README (what the tools do, cost: one
+      request per round, shared workspace, no undo of deletions).
+- [ ] Tests: name validation and confinement, limits, each tool and its
+      errors, read modes, loop and round limit, stop between rounds,
+      error after a finished round, display grouping, numbering and
+      pagination, branch, totals.
+
+**Done when**: with the mock and a tools model, the model lists, reads,
+writes, appends, edits, renames and deletes workspace files through tool
+calls in `write` mode, only lists and reads in `read` mode, and gets no
+tools in `off` mode or with a model without tools; actions are listed in
+the answer; the round limit and stop work; an error after a round keeps
+the rounds; a new conversation inherits the setting; tests pass. One
+short real request on a free model supporting tools, only if the user
+agrees (each round uses quota).
+
+### Step 24 — Workspace pages
+
+Pages for the user to manage the workspace of step 23, and attaching a
+workspace file to a message (user decision 2026-11-29). To detail with
+the user before implementing; planned content:
+- `/files`: H1 "Files", list (name link, size, date, options menu Open /
+  Download / Rename / Delete like the conversation menus), "New file"
+  and "Upload" links, used space against the limits; a "Files" link in
+  the header or the sidebar.
+- `/files/<name>`: rendered Markdown view (or code block for other
+  text), Download, Edit; `/files/<name>/edit`: labelled textarea + Save,
+  the form carries the version: on conflict (the model or another tab
+  changed the file) the page shows the error, keeps the user's text in
+  the textarea and offers "Save anyway". No version history.
+- Live: a file page whose file changes shows a notice with a reload
+  link (announced once through `announce()`), never replaces the
+  content under the user; the `/files` list is refreshed the same way.
+- Rename / delete with dialogs (JS) and pages (no JS), like the
+  conversations.
+- Links from the "Actions" list of step 23 to the file pages.
+- Attach a workspace file to a message (works without file tools): a
+  copy goes into the message attachments (text kind).
+- Works without JavaScript, both locales, tests.
+
 ### On-demand accessibility checks (run only when the user asks)
 
 Run with the mock (`mock` + `app-mock` launch configurations) in the
@@ -1616,9 +1856,8 @@ usual rules (no hack for one screen reader that degrades another).
 - Audio output with OpenRouter: server-side streaming only (the client
   still gets one final answer), concatenate `delta.audio` data, wrap
   PCM16 in a WAV header, store like other generated files.
-- Automatic title via an LLM request (model + system prompt configurable server-side).
 - Model sorting by price, filtering by modality.
 - Authentication / multi-user (default server key, optional per-user key).
 - Export a conversation (Markdown / JSON).
-- Tools / function calling experiments.
+- Other tools / function calling experiments (after step 23).
 - `focusOnAnswer` as a per-user preference in the UI.
