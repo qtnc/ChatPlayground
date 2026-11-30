@@ -43,6 +43,13 @@ export function totalsLines(ctx, totals) {
   if (totals.cost === null) lines.push(ctx.t('totals.costUnknown'));
   else if (totals.costUnknown > 0) lines.push(ctx.t('totals.costPartial', { cost: formatCost(ctx, totals.cost) }));
   else lines.push(ctx.t('stats.cost', { cost: formatCost(ctx, totals.cost) }));
+  const title = totals.title;
+  if (title) {
+    const requests = title.requests === 1 ? ctx.t('totals.titleRequestsOne') : ctx.t('totals.titleRequestsOther', { n: formatNumber(ctx, title.requests) });
+    lines.push(title.cost === null
+      ? ctx.t('totals.titleNoCost', { requests })
+      : ctx.t('totals.title', { requests, cost: formatCost(ctx, title.cost) }));
+  }
   const c = totals.context;
   if (c) {
     lines.push(c.limit

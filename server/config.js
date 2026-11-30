@@ -42,6 +42,15 @@ export const DEFAULTS = Object.freeze({
   showReasoning: true,
   focusOnAnswer: 'auto',
   titleWords: 8,
+  // Generated titles: model asked for a title after the first answer (null
+  // = off: the title stays the first titleWords words); its answer length,
+  // extra body fields (merged over extraBody, e.g. to turn reasoning off)
+  // and system message (null = built-in, see server/titles.js; {words} =
+  // titleWords).
+  titleModel: null,
+  titleMaxTokens: 60,
+  titleExtraBody: {},
+  titleSystemPrompt: null,
   numberLocale: null,
   // Provider compatibility (defaults: OpenRouter).
   sessionIdField: 'session_id',
@@ -141,6 +150,14 @@ function validate(cfg) {
     throw new ConfigError(`"focusOnAnswer" must be one of: ${FOCUS_MODES.join(', ')}.`);
   }
   checkPositiveInt(cfg, 'titleWords', 100);
+  if (cfg.titleModel !== null && typeof cfg.titleModel !== 'string') {
+    throw new ConfigError('"titleModel" must be a model id, or null/"" to keep the first words of the first message as title.');
+  }
+  checkPositiveInt(cfg, 'titleMaxTokens', 100000);
+  if (!isPlainObject(cfg.titleExtraBody)) throw new ConfigError('"titleExtraBody" must be a JSON object.');
+  if (cfg.titleSystemPrompt !== null && typeof cfg.titleSystemPrompt !== 'string') {
+    throw new ConfigError('"titleSystemPrompt" must be a string, or null for the built-in instruction.');
+  }
   if (cfg.numberLocale !== null && cfg.numberLocale !== '') {
     let valid = typeof cfg.numberLocale === 'string';
     try {
@@ -217,6 +234,8 @@ export function loadConfig({ rootDir = ROOT_DIR, configPath } = {}) {
   }
   if (!isPlainObject(parsed)) throw new ConfigError(`${file} must contain a JSON object.`);
 
+  // Keys starting with "//" are comments (JSON has none): ignored silently.
+  for (const key of Object.keys(parsed)) if (key.startsWith('//')) delete parsed[key];
   const unknown = Object.keys(parsed).filter((k) => !(k in DEFAULTS));
   if (unknown.length) {
     console.warn(`Warning: unknown configuration keys ignored: ${unknown.join(', ')}`);

@@ -99,3 +99,20 @@ test('config.example.json is valid', () => {
   const dir = tempProject({ ...example, apiKeyFile: 'test.key' });
   assert.doesNotThrow(() => loadConfig({ rootDir: dir }));
 });
+
+test('generated titles: off by default, options validated', () => {
+  const defaults = loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key' }) }).config;
+  assert.equal(defaults.titleModel, null);
+  assert.equal(defaults.titleMaxTokens, 60);
+  assert.deepEqual(defaults.titleExtraBody, {});
+  assert.equal(defaults.titleSystemPrompt, null);
+  const on = loadConfig({ rootDir: tempProject({
+    apiKeyFile: 'test.key', titleModel: 'google/gemma-4-31b-it:free', titleExtraBody: { reasoning: { enabled: false } }, titleSystemPrompt: 'Title in {words} words',
+  }) }).config;
+  assert.equal(on.titleModel, 'google/gemma-4-31b-it:free');
+  const commented = loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key', '// titleModel': 'openai/gpt-4.1-nano' }) }).config;
+  assert.equal(commented['// titleModel'], undefined, '"//" keys are comments');
+  for (const bad of [{ titleModel: 3 }, { titleMaxTokens: 0 }, { titleExtraBody: [] }, { titleSystemPrompt: false }]) {
+    assert.throws(() => loadConfig({ rootDir: tempProject({ apiKeyFile: 'test.key', ...bad }) }), ConfigError, JSON.stringify(bad));
+  }
+});

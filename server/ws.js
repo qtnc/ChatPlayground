@@ -212,7 +212,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
         url: `/c/${conversation.id}`, title: conversation.title,
         documentTitle: layoutTitle(socket.ctx, conversation.title),
         // New conversation: its item for the sidebar list (first list page).
-        sidebarItem: created ? String(sidebarItem(socket.ctx, conversation, { current: true, returnUrl: `/c/${conversation.id}` })) : null,
+        sidebarItem: created ? String(sidebarItem(socket.ctx, conversation, { current: true, returnUrl: `/c/${conversation.id}`, canGenerateTitle: Boolean(chat.titleEnabled) })) : null,
         index, messageCount, html: String(renderMessageAt(socket.ctx, conversation.messages, index, { ...display, conversationId: conversation.id })),
       });
       publish(conversation.id, (ctx) => ({
@@ -275,7 +275,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
         send(socket, { type: 'fail', id: msg.id, error: 'not_found' });
         return;
       }
-      const totals = conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models) });
+      const totals = conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models), titleUsage: conversation.titleUsage });
       const empty = totals.answers === 0;
       send(socket, {
         type: 'totals', id: msg.id, empty,

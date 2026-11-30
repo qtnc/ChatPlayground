@@ -49,6 +49,17 @@
 //   #cut          (streamed) connection closed after 3 chunks, no [DONE]
 //                 #audio streamed with audio.format "pcm16" requested sends
 //                 raw PCM16 data (a tone) in several deltas
+//   Title requests (system message mentioning "title", user message
+//   between <message> tags, as sent by server/titles.js) get a short
+//   non-streamed JSON answer: the title asked for explicitly in the message
+//   ("Title: XYZ", "Set XYZ as the title", "Définis XYZ comme titre"…),
+//   else "Mock title: " + the first 3 words. Other keywords are ignored;
+//   only these apply:
+//   #titlefail    HTTP 500
+//   #titleslow    answers after --slow ms
+//   #titleempty   empty content
+//   #titlemd      title wrapped in Markdown bold and quotes, with a period
+//                 (to check the cleaning)
 //   #strict       strict provider (like Groq): a top-level property outside
 //                 the standard Chat Completions set (session_id, reasoning…)
 //                 is rejected with HTTP 400, body copied from a real Groq
@@ -384,6 +395,56 @@ ${BUTTONS_BLOCK}`;
     });
   }
 
+  /** Title asked for explicitly in a message, as an obedient model would return it. */
+  function explicitTitle(text) {
+    const patterns = [
+      /^\s*(?:title|titre)\s*:\s*(.+)$/im,
+      /(?:^|\s)(?:set|use)\s+["«“]?(.+?)["»”]?\s+as\s+(?:the\s+)?title(?:[\s.!]|$)/im,
+      /(?:^|\s)call\s+(?:this|the)\s+conversation\s+["«“]?(.+?)["»”]?\s*(?:[.!]|$)/im,
+      /(?:^|\s)(?:définis|utilise|mets)\s+["«“]?(.+?)["»”]?\s+comme\s+(?:le\s+)?titre(?:[\s.!]|$)/im,
+    ];
+    for (const re of patterns) {
+      const m = text.match(re);
+      if (m) return m[1].trim();
+    }
+    return null;
+  }
+
+  function handleTitle(req, res, body, text) {
+    const keywords = new Set((text.match(/#\w+/g) || []).map((k) => k.toLowerCase()));
+    const clean = text.replace(/#\w+/g, '').trim();
+    log(`[mock] title: model=${body.model} max_tokens=${body.max_tokens ?? body.max_completion_tokens ?? '-'}${keywords.size ? ` keywords=${[...keywords].join(',')}` : ''}`);
+    if (verbose) log(JSON.stringify(body, null, 2));
+    const timer = setTimeout(() => {
+      if (keywords.has('#titlefail')) {
+        log('[mock] -> title HTTP 500');
+        return sendJson(res, 500, { error: ERRORS[500] });
+      }
+      let title = explicitTitle(clean) ?? `Mock title: ${clean.split(/\s+/).filter(Boolean).slice(0, 3).join(' ')}`;
+      if (keywords.has('#titlemd')) title = `**"${title}".**`;
+      if (keywords.has('#titleempty')) title = '';
+      const promptTokens = estimateTokens(body.messages.map((m) => textOf(m.content)).join(' '));
+      const completionTokens = estimateTokens(title);
+      const cost = isFree(body.model) ? 0 : Number((promptTokens * 0.1e-6 + completionTokens * 0.4e-6).toFixed(10));
+      log(`[mock] -> title ${JSON.stringify(title)}`);
+      sendJson(res, 200, {
+        id: `gen-mock-title-${Date.now()}-${++counter}`,
+        object: 'chat.completion',
+        created: Math.floor(Date.now() / 1000),
+        model: body.model,
+        provider: 'Mock',
+        choices: [{ index: 0, finish_reason: 'stop', native_finish_reason: 'stop', message: { role: 'assistant', content: title, refusal: null } }],
+        usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens, cost },
+      });
+    }, keywords.has('#titleslow') ? slow : Math.min(delay, 300));
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clearTimeout(timer);
+        log('[mock] -> title request aborted');
+      }
+    });
+  }
+
   function handleChat(req, res, raw) {
     let body;
     try {
@@ -398,6 +459,9 @@ ${BUTTONS_BLOCK}`;
       return sendJson(res, 400, { error: { message: 'Mock: "messages" must be a non-empty array', code: 400 } });
     }
     const lastUser = body.messages.filter((m) => m.role === 'user').at(-1);
+    const systemText = textOf(body.messages.find((m) => m.role === 'system')?.content);
+    const titleMatch = /title/i.test(systemText) && textOf(lastUser?.content).match(/^<message>\s([\s\S]*)\s<\/message>$/);
+    if (titleMatch) return handleTitle(req, res, body, titleMatch[1]);
     const keywords = new Set((textOf(lastUser?.content).match(/#\w+/g) || []).map((k) => k.toLowerCase()));
 
     const { messages, ...params } = body;

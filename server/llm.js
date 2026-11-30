@@ -187,7 +187,8 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
   /**
    * One chat completion (streamed upstream when `stream` is on).
    * @param {object} request {model, messages (stored format), systemPrompt,
-   *   settings, sessionId, pricing?, files?, modalities?, audio?}
+   *   settings, sessionId, pricing?, files?, modalities?, audio?, extraBody?
+   *   (replaces config.extraBody), stream? (overrides config.stream)}
    * @param {AbortSignal} [signal] aborts the request (stop button)
    * @param {object} [options]
    * @param {(message: object) => void} [options.onProgress] streamed only:
@@ -199,17 +200,18 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
    *   already arrived
    */
   async function complete(request, signal, { onProgress = null } = {}) {
+    const streamed = request.stream ?? stream;
     const body = buildRequestBody({
       ...request,
-      extraBody: config.extraBody,
+      extraBody: request.extraBody ?? config.extraBody,
       compat: {
         sessionIdField: config.sessionIdField, assistantMessages: config.assistantMessages,
         maxTokensField: config.maxTokensField, resendGeneratedFiles: config.resendGeneratedFiles,
       },
-      stream,
+      stream: streamed,
       streamUsage: config.streamUsage ?? DEFAULTS.streamUsage,
     });
-    return stream ? completeStreamed(body, request, signal, onProgress) : completeJson(body, request, signal);
+    return streamed ? completeStreamed(body, request, signal, onProgress) : completeJson(body, request, signal);
   }
 
   function networkError(err, elapsed) {

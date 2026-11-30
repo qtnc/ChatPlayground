@@ -17,6 +17,7 @@ import { unsupportedKinds, attachmentIds, clientAttachment } from './attachments
 import { isValidId } from './storage/index.js';
 import { extractGenerated } from './generated.js';
 import { DEFAULTS } from './config.js';
+import { createTitler, addTitleUsage, AUTO_TITLE_MAX_LENGTH } from './titles.js';
 
 /**
  * Output modalities to ask for: only for a model listing image output
@@ -35,7 +36,8 @@ export class ChatError extends Error {
   /**
    * code: invalid_request | not_found | busy | too_long | empty_title |
    * unknown_prompt | too_many_attachments | attachments_too_large |
-   * attachment_not_found | unsupported_attachment
+   * attachment_not_found | unsupported_attachment | title_disabled |
+   * no_message (nothing to make a title from) | title_failed
    */
   constructor(code, message = code) {
     super(message);
@@ -118,6 +120,8 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   const streamToBrowser = streaming && (config.streamToBrowser ?? DEFAULTS.streamToBrowser);
   const liveInterval = config.streamToBrowserIntervalMs ?? DEFAULTS.streamToBrowserIntervalMs;
   const live = new Map();
+  const titler = createTitler({ config, llm, models });
+  const titleRequests = new Set(); // AbortControllers of running title requests
 
   /** New output of a streamed answer: publish at most every liveInterval. */
   function progress(id, message) {
@@ -256,7 +260,10 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
           throw new ChatError('attachment_not_found'); // e.g. sent from another tab meanwhile
         }
       }
-      if (created) conversation.title = makeTitle(text.trim() ? text : metas.map((m) => m.name).join(' '), config.titleWords, Math.min(80, maxTitleLength));
+      if (created) {
+        conversation.title = makeTitle(text.trim() ? text : metas.map((m) => m.name).join(' '), config.titleWords, Math.min(AUTO_TITLE_MAX_LENGTH, maxTitleLength));
+        conversation.titleSource = 'words';
+      }
 
       const userMessage = { role: 'user', content: text, date: now };
       if (metas.length) userMessage.attachments = metas.map(storedAttachment);
@@ -372,6 +379,79 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       ...(incomplete ? { incomplete } : {}),
       ...(error ? { errorHtml: String(renderError(ctx, error)) } : {}),
     }));
+    // First answer of a conversation still titled with its first words: a
+    // title is asked for in the background (never blocks the next message).
+    if (titler.enabled && (conversation.titleSource ?? 'words') === 'words'
+      && conversation.messages.filter((m) => m.role === 'assistant').length === 1) {
+      generateTitle(id, { force: false }).catch((err) => {
+        console.warn(`Chat: no generated title for ${id}: ${err.cause?.message ?? err.message}`);
+      });
+    }
+  }
+
+  /** Title request for a conversation's first user message (no lock held while waiting). */
+  async function requestTitle(conversation) {
+    const first = conversation.messages.find((m) => m.role === 'user');
+    if (!first) throw new ChatError('no_message');
+    const controller = new AbortController();
+    titleRequests.add(controller);
+    try {
+      return await titler.generate(first, controller.signal);
+    } finally {
+      titleRequests.delete(controller);
+    }
+  }
+
+  /**
+   * Generate the title of a conversation with the title model (config
+   * titleModel). The usage is added to conversation.titleUsage even when
+   * the title is not applied. Automatic (force false): applied only while
+   * the title still comes from the first words (titleSource "words",
+   * checked when the result arrives: a rename meanwhile wins). Requested
+   * by the user (force true): always applied. Applying it sets titleSource
+   * "model" and notifies subscribers with `renamed` (+ titleGenerated);
+   * updatedAt is kept.
+   * @returns {Promise<{conversation, applied: boolean}>}
+   * @throws {ChatError} invalid_request | title_disabled | not_found |
+   *   no_message | title_failed (cause: the TitleError)
+   */
+  async function generateTitle(conversationId, { force = true } = {}) {
+    if (typeof conversationId !== 'string') throw new ChatError('invalid_request');
+    if (!titler.enabled) throw new ChatError('title_disabled');
+    const current = await withLock(conversationId, () => storage.getConversation(conversationId));
+    if (!current) throw new ChatError('not_found');
+    let generated = null;
+    let failure = null;
+    try {
+      generated = await requestTitle(current);
+    } catch (err) {
+      if (err instanceof ChatError) throw err;
+      failure = err;
+    }
+    const result = generated?.result ?? failure?.result ?? null;
+    return withLock(conversationId, async () => {
+      const conversation = await storage.getConversation(conversationId);
+      if (!conversation) throw new ChatError('not_found');
+      const apply = Boolean(generated) && (force || (conversation.titleSource ?? 'words') === 'words');
+      if (result) conversation.titleUsage = addTitleUsage(conversation.titleUsage, result);
+      if (apply) {
+        conversation.title = generated.title;
+        conversation.titleSource = 'model';
+      }
+      if (result || apply) await storage.saveConversation(conversation);
+      if (apply) {
+        notify(conversationId, (ctx) => ({
+          type: 'renamed', conversationId, title: conversation.title, titleGenerated: true,
+          documentTitle: layoutTitle(ctx, conversation.title), optionsLabel: conversationOptionsLabel(ctx, conversation),
+        }));
+      }
+      if (failure) {
+        const error = new ChatError('title_failed', failure.message);
+        error.cause = failure;
+        throw error;
+      }
+      return { conversation, applied: apply };
+    });
   }
 
   async function finish(id, { index, userMessage, systemPromptName }, end) {
@@ -467,6 +547,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       const conversation = await storage.getConversation(conversationId);
       if (!conversation) throw new ChatError('not_found');
       conversation.title = clean;
+      conversation.titleSource = 'user';
       await storage.saveConversation(conversation);
       notify(conversationId, (ctx) => ({
         type: 'renamed', conversationId, title: clean,
@@ -500,6 +581,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     const conversation = {
       id: randomUUID(),
       title,
+      titleSource: original.titleSource ?? 'words',
       createdAt: now,
       updatedAt: now,
       settings: structuredClone(original.settings ?? defaultSettings(config)),
@@ -628,6 +710,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   /** Stop every job and wait until stop handling (message removal) is done. */
   async function shutdown(timeoutMs = 3000) {
     jobs.stopAll();
+    for (const controller of titleRequests) controller.abort();
     await Promise.race([
       Promise.allSettled([...finishing]),
       new Promise((resolve) => setTimeout(resolve, timeoutMs).unref()),
@@ -635,6 +718,6 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   }
 
   return {
-    send, stop, liveAnswer, rename, remove, branch, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
+    send, stop, liveAnswer, rename, generateTitle, titleEnabled: titler.enabled, remove, branch, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
   };
 }

@@ -11,6 +11,8 @@ const TOKEN_FIELDS = ['promptTokens', 'completionTokens', 'cachedTokens', 'cache
  * @param {object} [options]
  * @param {number|null} [options.contextLength] context length of the model
  *   (tokens), or null when unknown
+ * @param {object|null} [options.titleUsage] conversation.titleUsage (title
+ *   generation requests): its cost is added to the cost, nothing else
  * @returns {{
  *   answers: number,
  *   promptTokens: number|null, completionTokens: number|null,
@@ -19,14 +21,16 @@ const TOKEN_FIELDS = ['promptTokens', 'completionTokens', 'cachedTokens', 'cache
  *   cost: number|null, costUnknown: number,
  *   models: Array<{model: string, count: number}>,
  *   context: {tokens: number, limit: number|null, ratio: number|null}|null,
+ *   title: {requests: number, cost: number|null}|null,
  * }}
  *   Token sums are null when no answer reported that value. cost is the sum
  *   of known costs (null if none is known); costUnknown counts the answers
- *   without a cost. models: in order of first use. context: prompt +
+ *   without a cost (+1 when a title request cost is unknown). title: title
+ *   generation requests and their cost (included in cost), null if none. models: in order of first use. context: prompt +
  *   completion tokens of the last answer reporting usage (what the next
  *   request starts from), compared with contextLength.
  */
-export function conversationTotals(messages, { contextLength = null } = {}) {
+export function conversationTotals(messages, { contextLength = null, titleUsage = null } = {}) {
   const totals = {
     answers: 0,
     promptTokens: null,
@@ -38,6 +42,7 @@ export function conversationTotals(messages, { contextLength = null } = {}) {
     costUnknown: 0,
     models: [],
     context: null,
+    title: null,
   };
   const byModel = new Map();
   let last = null;
@@ -66,6 +71,12 @@ export function conversationTotals(messages, { contextLength = null } = {}) {
         totals.models.push(created);
       }
     }
+  }
+  if (titleUsage && Number.isInteger(titleUsage.requests) && titleUsage.requests > 0) {
+    const cost = typeof titleUsage.cost === 'number' && Number.isFinite(titleUsage.cost) ? titleUsage.cost : null;
+    totals.title = { requests: titleUsage.requests, cost };
+    if (cost !== null) totals.cost = (totals.cost ?? 0) + cost;
+    if (cost === null || titleUsage.costUnknown > 0) totals.costUnknown++;
   }
   if (last !== null) {
     const limit = Number.isFinite(contextLength) && contextLength > 0 ? contextLength : null;

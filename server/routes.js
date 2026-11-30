@@ -3,7 +3,7 @@
 import express from 'express';
 import { layout, sidebar, conversationTitle, layoutTitle, conversationOptionsLabel } from './views/layout.js';
 import { conversationTotals, contextLengthFor } from './totals.js';
-import { conversationBody, notFoundBody, errorBody, deleteConfirmBody, renameBody } from './views/pages.js';
+import { conversationBody, notFoundBody, errorBody, deleteConfirmBody, renameBody, generateTitleBody } from './views/pages.js';
 import { LANG_COOKIE } from './i18n.js';
 import { paginate } from './pagination.js';
 import { displayOptions, formatNumber } from './views/messages.js';
@@ -80,6 +80,7 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
       currentId,
       pagination: list,
       hrefFor: (n) => buildUrl(path, { ...keep, cpage: n > 1 ? n : null }),
+      canGenerateTitle: Boolean(chat?.titleEnabled),
     });
     return { html, cpage: list.page };
   }
@@ -183,7 +184,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       attachments: attachmentsOptions(req, conversation.settings, loaded.removedAttachments ?? []),
       maxMessageLength,
       modelLine: await promptLinesFor(req, conversation.id, conversation.settings),
-      totals: conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models) }),
+      totals: conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models), titleUsage: conversation.titleUsage }),
     });
     send(req, res, 200, {
       title, body, sidebar: side.html, hasPrompt: true, conversationId: conversation.id,
@@ -240,6 +241,54 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       // The form again, with the typed value and the error.
       const value = typeof req.body?.title === 'string' ? req.body.title : '';
       await sendRenamePage(req, res, 400, { conversation, value, error: req.t(RENAME_ERRORS[err.code] ?? 'rename.invalid', { max: formatNumber(req, maxTitleLength) }), returnUrl });
+    }
+  });
+
+  // ---- Generated title ("Generate a title" in the conversation options,
+  // only with a title model): GET = confirmation page (without JavaScript),
+  // POST = generate and apply (waits for the title model), then JSON
+  // {ok, title, documentTitle, optionsLabel} or a redirect.
+  const TITLE_ERRORS = { no_message: 'generateTitle.noMessage', title_failed: 'generateTitle.failed' };
+
+  async function sendTitlePage(req, res, status, { conversation, error = null, returnUrl }) {
+    const title = req.t('generateTitle.title');
+    send(req, res, status, {
+      title,
+      body: generateTitleBody(req, {
+        conversationId: conversation.id, title: conversationTitle(req, conversation), model: models.nameOf(config.titleModel), error, returnUrl,
+      }),
+      sidebar: (await sidebarFor(req, undefined)).html,
+    });
+  }
+
+  router.get('/c/:id/title', async (req, res, next) => {
+    if (!chat?.titleEnabled) return next();
+    const conversation = await findConversation(req.params.id);
+    if (!conversation) return sendNotFound(req, res, 'conversation');
+    await sendTitlePage(req, res, 200, { conversation, returnUrl: safeReturnUrl(req.query.return) });
+  });
+
+  router.post('/c/:id/title', form, async (req, res, next) => {
+    if (!chat?.titleEnabled) return next();
+    const returnUrl = safeReturnUrl(req.body?.return);
+    if (!isValidId(req.params.id)) return wantsJson(req) ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'conversation');
+    try {
+      const { conversation } = await chat.generateTitle(req.params.id, { force: true });
+      if (!wantsJson(req)) return res.redirect(303, returnUrl);
+      res.json({
+        ok: true,
+        title: conversation.title,
+        documentTitle: layoutTitle(req, conversation.title),
+        optionsLabel: conversationOptionsLabel(req, conversation),
+      });
+    } catch (err) {
+      if (!(err instanceof ChatError)) throw err;
+      if (err.code === 'title_failed') console.warn(`Title of ${req.params.id} not generated: ${err.message}`);
+      const status = err.code === 'not_found' ? 404 : err.code === 'title_failed' ? 502 : 400;
+      if (wantsJson(req)) return res.status(status).json({ error: err.code });
+      const conversation = status === 404 ? null : await findConversation(req.params.id);
+      if (!conversation) return sendNotFound(req, res, 'conversation');
+      await sendTitlePage(req, res, status, { conversation, error: req.t(TITLE_ERRORS[err.code] ?? 'generateTitle.failed'), returnUrl });
     }
   });
 

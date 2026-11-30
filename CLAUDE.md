@@ -128,7 +128,21 @@ accessibility checks". Run them only when the user asks.
 - Future tools: consecutive same-role messages possible; group for display, keep separate in storage.
 - Conversation UUID (created at first message) doubles as session id for prompt caching.
 - Settings stored per conversation; a new conversation inherits the last used ones.
-- Title = first words of the first message (later: optional LLM-generated title, configured server-side).
+- Title = first words of the first message; optional generated title
+  (step 24, `server/titles.js`, config `titleModel`, null = off):
+  requested in the background after the first answer, outside the job
+  manager, never streamed, no session id; first message sent between
+  `<message>` tags with a fixed English instruction (overridable:
+  `titleSystemPrompt`) that follows an explicit title request in it.
+  `titleSource` words | model | user (rename = user, branch copies it);
+  the automatic title applies only while the source is still `words`
+  (checked under the lock when it arrives); applied through the
+  `renamed` push (+ `titleGenerated`, which refreshes the totals), no
+  announcement, `updatedAt` kept. "Generate a title" link in the
+  conversation options (only with `titleModel`): fetch + announcements
+  with JS, `GET/POST /c/<id>/title` page without; always applies.
+  Usage summed in `titleUsage`, cost added to the totals (own line).
+- Config keys starting with `//` are comments (removed before validation).
 - Reasoning shown in a collapsed `<details>`, server option `showReasoning`.
 - Focus on answer: server option `focusOnAnswer` = `always` | `auto` | `never`.
   `auto` focuses the answer H2 (`tabindex="-1"`) unless focus is in the

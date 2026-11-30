@@ -12,6 +12,12 @@ everyone.
 
 - Conversations stored locally as JSON files, with a conversation list
   (rename, delete), titles taken from the first message.
+- Optional generated titles (`titleModel`): after the first answer, a
+  small model names the conversation in the background; a title you
+  chose is never replaced. "Generate a title" in the conversation options
+  asks again. Ask for a title in your first message ("Title: XYZ", "Set
+  XYZ as the title") and the title model uses it. Its cost is added to
+  the conversation totals.
 - Real server-rendered pages with stable URLs (`/c/<id>?page=N`); a
   WebSocket is only used for the live work on the current page.
   Requests survive page changes and reconnections.
@@ -119,7 +125,9 @@ Then open <http://127.0.0.1:3000/>. Data goes to `data-mock/`.
 Keywords in a message trigger test behaviours, for example `#slow`,
 `#timeout`, `#error429`, `#reasoning`, `#long`, `#buttons`, `#strict`,
 `#attachments` (the answer lists the received content parts), `#image`
-(a generated image), `#audio` (a generated audio answer). Small
+(a generated image), `#audio` (a generated audio answer), `#titlefail`,
+`#titleslow`, `#titleempty` (title requests, with `config.mock.json`'s
+`titleModel`). Small
 sample files to attach are in `mock/fixtures/` (`sample.txt`, `.png`,
 `.pdf`, `.wav`).
 The full list is at the top of `mock/server.js`.
@@ -141,7 +149,8 @@ npm start
 and open <http://127.0.0.1:3000/>. Another configuration file can be
 used with `node server/index.js --config <file>`.
 
-Options (all optional, defaults shown in `config.example.json`):
+Options (all optional, defaults shown in `config.example.json`). Keys
+starting with `//` are comments, ignored (e.g. `"// note": "text"`).
 
 | Option | Meaning |
 |---|---|
@@ -164,7 +173,11 @@ Options (all optional, defaults shown in `config.example.json`):
 | `dataDir` | Folder of the stored data. |
 | `showReasoning` | Show the model's reasoning when returned. |
 | `focusOnAnswer` | Move the focus to a new answer: `always`, `auto` (unless you are typing or in a dialog), `never`. |
-| `titleWords` | Number of words of a conversation title. |
+| `titleWords` | Number of words of a conversation title (first words of the first message, or at most that many words asked from the title model). |
+| `titleModel` | Model that writes the conversation titles (default `null`: the title stays the first words of the first message). Same endpoint and key as the chat. Choose a small, cheap model without reasoning, or turn its reasoning off with `titleExtraBody` (a reasoning model may spend all its tokens thinking and return no title). Examples on OpenRouter: free `nvidia/nemotron-3.5-lightning:free` (tested; reasoning off) or `google/gemma-4-31b-it:free` (often rate-limited); paid `mistralai/ministral-8b-2512`, `google/gemini-2.5-flash-lite`, `openai/gpt-4.1-nano`, `mistralai/mistral-small-3.2-24b-instruct` (a fraction of a cent per title). |
+| `titleMaxTokens` | Maximum output tokens of a title request (60). |
+| `titleExtraBody` | Fields added to the title requests, over `extraBody` (e.g. `{"reasoning": {"enabled": false}}`). |
+| `titleSystemPrompt` | Instruction sent to the title model; `null` (default) = the built-in one (in `server/titles.js`: the first message is given between `<message>` tags, an explicit title request in it is followed). `{words}` is replaced by `titleWords`. |
 | `numberLocale` | Number format (e.g. `"de-CH"`); default: the browser's language. |
 | `sessionIdField` | Field carrying the conversation id for prompt caching (`session_id`); `null` to not send it. |
 | `assistantMessages` | `raw`: previous answers are re-sent as returned; `standard`: only role, content, name and tool calls. |

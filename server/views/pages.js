@@ -140,6 +140,27 @@ export function deleteConfirmBody(req, { conversationId, title, returnUrl }) {
 }
 
 /**
+ * "Generate a title" page (used without JavaScript; app.js posts at once):
+ * what will happen, then a form with the button and a cancel link; after a
+ * failure, the error.
+ * @param {object} req
+ * @param {object} options {conversationId, title (current), model (title
+ *   model name), error (message or null), returnUrl}
+ */
+export function generateTitleBody(req, { conversationId, title, model, error = null, returnUrl }) {
+  return html`<h1>${req.t('generateTitle.title')}</h1>
+<p>${req.t('generateTitle.text', { title, model })}</p>
+${error ? html`<p class="field-error" role="alert">${error}</p>` : ''}
+<form method="post" action="/c/${conversationId}/title">
+<input type="hidden" name="return" value="${returnUrl}">
+<div class="dialog-actions">
+<button type="submit">${req.t('generateTitle.submit')}</button>
+<a href="${returnUrl}">${req.t('generateTitle.cancel')}</a>
+</div>
+</form>`;
+}
+
+/**
  * Rename page (used without JavaScript; app.js uses a modal dialog).
  * @param {object} req
  * @param {object} options {conversationId, value (field content),

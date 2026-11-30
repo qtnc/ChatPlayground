@@ -885,6 +885,11 @@
       setWaiting(true);
     });
 
+    // A generated title adds its cost to the totals.
+    connection.on('renamed', (msg) => {
+      if (mine(msg) && msg.titleGenerated) refreshTotals();
+    });
+
     connection.on('answer', (msg) => {
       if (!mine(msg)) return;
       setMessageCount(Math.max(messageCount, msg.messageCount));
@@ -1276,11 +1281,39 @@
       dialog?.addEventListener('close', () => { if (active?.dialog === dialog) cancelDialog(); });
     }
 
+    // ---- Generate a title (link shown only with a title model): posted at
+    // once, the status is announced (the user asked for it); the focus
+    // stays on the link.
+    const generating = new Set(); // conversation ids
+    async function generateTitle(link, item) {
+      const id = item.dataset.conversationId;
+      if (generating.has(id)) return;
+      generating.add(id);
+      announce(t('titleGenerating'));
+      try {
+        const reply = await postJson(link.pathname);
+        applyRename(id, reply);
+        announce(t('titleGenerated', { title: reply.title }));
+      } catch (err) {
+        const key = { not_found: 'conversationNotFound', no_message: 'titleNoMessage' }[err.code] ?? 'titleFailed';
+        announce(t(key));
+      } finally {
+        generating.delete(id);
+      }
+    }
+
     // Links "Rename" / "Delete": a plain click opens the dialog; a modified
     // click (new tab...) or a browser without <dialog> follows the link to
-    // the server page.
+    // the server page. "Generate a title" is posted at once.
     sidebar.addEventListener('click', (event) => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const titleLink = event.target.closest?.('a.title-link');
+      const titleItem = titleLink?.closest('li.conversation-item');
+      if (titleLink && titleItem) {
+        event.preventDefault();
+        generateTitle(titleLink, titleItem);
+        return;
+      }
       const link = event.target.closest?.('a.rename-link, a.delete-link');
       const item = link?.closest('li.conversation-item');
       if (!link || !item) return;

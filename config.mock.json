@@ -4,5 +4,6 @@
   "baseUrl": "http://127.0.0.1:3001/v1/",
   "apiKeyFile": "",
   "defaultModel": "openrouter/free",
-  "dataDir": "data-mock"
+  "dataDir": "data-mock",
+  "titleModel": "mock/title-model"
 }

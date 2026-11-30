@@ -50,9 +50,11 @@ export function conversationOptionsLabel(ctx, conversation) {
 /**
  * One item of the conversation list: link "title, date of the last message"
  * (the comma is only heard: the date is on its own line visually), then a
- * collapsed <details> "Options for «title»" holding a list of three links:
- * open, rename, delete. Rename and delete lead to real pages (form,
- * confirmation) without JavaScript; app.js opens modal dialogs instead.
+ * collapsed <details> "Options for «title»" holding a list of links: open,
+ * rename, generate a title (only with a title model), delete. Rename and
+ * delete lead to real pages (form, confirmation) without JavaScript;
+ * app.js opens modal dialogs instead. "Generate a title" leads to a
+ * confirmation page; app.js posts it at once.
  * @param {object} ctx {t, locale, formatLocale}
  * @param {object} c summary {id, title, updatedAt}
  * @param {object} [options]
@@ -60,8 +62,9 @@ export function conversationOptionsLabel(ctx, conversation) {
  * @param {number} [options.cpage] list page, kept in the link when > 1
  * @param {string} [options.returnUrl] page to come back to after a rename or
  *   a deletion without JavaScript
+ * @param {boolean} [options.canGenerateTitle] a title model is configured
  */
-export function sidebarItem(ctx, c, { current = false, cpage = 1, returnUrl = '/' } = {}) {
+export function sidebarItem(ctx, c, { current = false, cpage = 1, returnUrl = '/', canGenerateTitle = false } = {}) {
   const date = formatDate(ctx, c.updatedAt);
   const href = buildUrl(`/c/${c.id}`, { cpage: cpage > 1 ? cpage : null });
   const title = conversationTitle(ctx, c);
@@ -72,7 +75,8 @@ export function sidebarItem(ctx, c, { current = false, cpage = 1, returnUrl = '/
 <ul class="conversation-actions">
 <li><a href="${href}">${ctx.t('sidebar.open')}</a></li>
 <li><a class="rename-link" href="${buildUrl(`/c/${c.id}/rename`, { return: returnUrl })}">${ctx.t('sidebar.rename')}</a></li>
-<li><a class="delete-link" href="${buildUrl(`/c/${c.id}/delete`, { return: returnUrl })}">${ctx.t('sidebar.delete')}</a></li>
+${canGenerateTitle ? html`<li><a class="title-link" href="${buildUrl(`/c/${c.id}/title`, { return: returnUrl })}">${ctx.t('sidebar.generateTitle')}</a></li>
+` : ''}<li><a class="delete-link" href="${buildUrl(`/c/${c.id}/delete`, { return: returnUrl })}">${ctx.t('sidebar.delete')}</a></li>
 </ul>
 </details>
 </li>
@@ -120,7 +124,7 @@ export function optionDialogs(ctx, { maxTitleLength = DEFAULTS.maxTitleLength } 
  * @param {(page: number) => string} [options.hrefFor] URL showing another
  *   page of the list (same main content)
  */
-export function sidebar(req, { conversations = [], currentId = null, pagination = null, hrefFor = null }) {
+export function sidebar(req, { conversations = [], currentId = null, pagination = null, hrefFor = null, canGenerateTitle = false }) {
   const page = pagination?.page ?? 1;
   // The list page is kept when following a link from the sidebar.
   const keep = { cpage: page > 1 ? page : null };
@@ -129,7 +133,7 @@ export function sidebar(req, { conversations = [], currentId = null, pagination 
 <p><a class="new-conversation" href="${buildUrl('/', keep)}"${currentId === null ? html` aria-current="page"` : ''}>${req.t('sidebar.new')}</a></p>
 <p id="sidebar-empty"${conversations.length === 0 ? '' : html` hidden`}>${req.t('sidebar.empty')}</p>
 ${conversations.length === 0 ? '' : html`<ul class="conversation-list">
-${conversations.map((c) => sidebarItem(req, c, { current: c.id === currentId, cpage: page, returnUrl: req.originalUrl }))}</ul>`}
+${conversations.map((c) => sidebarItem(req, c, { current: c.id === currentId, cpage: page, returnUrl: req.originalUrl, canGenerateTitle }))}</ul>`}
 ${hrefFor ? renderPagination(req, pagination, { label: req.t('pagination.conversations'), hrefFor, className: 'conversation-pagination' }) : ''}
 </nav>`;
 }

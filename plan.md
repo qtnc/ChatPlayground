@@ -43,9 +43,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   2026-11-30).
 - **Step 23 done** (progressive display in the browser,
   `streamToBrowser`, tested by the user with JAWS; 2026-11-30).
-  **Next: step 24** (generated titles), then
-  25 (tool loop and workspace file tools) and 26 (workspace pages, to
-  detail first). A real image generation request is still to do, with
+- **Step 24 implemented** (generated titles, `titleModel`; 2026-11-30):
+  mock tests and 3 real title requests done (Nemotron free), user test
+  pending. **Next**: step 25 (tool loop and workspace file tools), then
+  26 (workspace pages, to detail first). A real image generation request is still to do, with
   the user's agreement (paid models only).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
@@ -932,6 +933,28 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   (reading position kept; design kept as is). Audio player fix: JAWS
   read Chrome's "Unable to play media" name given before the file
   loads; app.js re-sets the aria-label after `loadedmetadata`.
+- 2026-11-30 — Step 24 implemented: `server/titles.js`, config
+  `titleModel` / `titleMaxTokens` / `titleExtraBody` /
+  `titleSystemPrompt`, automatic title after the first answer
+  (`titleSource` words / model / user, rename wins), "Generate a title"
+  link (JSON route + page without JS), `titleUsage` in the totals, mock
+  title requests (`#titlefail`, `#titleslow`, `#titleempty`,
+  `#titlemd`), `titleModel: "mock/title-model"` in `config.mock.json`.
+  `llm.complete()` accepts `request.stream` / `request.extraBody`
+  overrides. 205 tests. Checked in the browser pane (mock): title
+  applied from `/`, focus kept, totals refreshed, manual link announced.
+  Model advice given to the user: free `google/gemma-4-31b-it:free`
+  (reasoning off), paid `mistralai/ministral-8b-2512`,
+  `google/gemini-2.5-flash-lite`, `openai/gpt-4.1-nano`.
+- 2026-11-30 — Step 24 real requests (user's agreement, 3 tests):
+  both free Gemma 4 models returned 429 "rate-limited upstream" (Google
+  AI Studio); `nvidia/nemotron-3.5-lightning:free` with reasoning off
+  (about 195 + 6 tokens, under 0.5 s): plain message -> "Écosse mars
+  voyage train" (keyword style but correct), "Définis « Voyage en
+  Écosse » comme titre" -> "Voyage en Écosse", "J'aimerais que cette
+  discussion s'appelle « Carnet écossais »" (wording not in the
+  instruction) -> "Carnet écossais". Local `config.json` uses it;
+  config keys starting with `//` are now comments (ignored).
 
 ## 0. Architecture overview
 
@@ -1835,7 +1858,7 @@ announcement, but the H1 and `<title>` must be updated correctly; cost
 added to the totals; a "Generate a title" link in the options menu.
 
 Tasks:
-- [ ] Config (in `DEFAULTS`, validation, `config.example.json`):
+- [x] Config (in `DEFAULTS`, validation, `config.example.json`):
       `titleModel` (`null` = feature off, default), `titleMaxTokens`
       (default 30), `titleExtraBody` (e.g. to turn reasoning off:
       reasoning models may spend all tokens thinking and return no
@@ -1843,48 +1866,61 @@ Tasks:
       The instruction sent to the title model is fixed in the code
       (English: "a title of at most N words in the language of the
       message, no quotes, no final punctuation"), not a UI string.
-- [ ] Flow: the conversation gets the first-words title at once
+- [x] Flow: the conversation gets the first-words title at once
       (unchanged); after the first answer is stored, a title request
       runs in the background, outside the job manager (never blocks
       sending, stop or the busy state; the next message can be sent
       meanwhile). Sent: the first user message text only (attachments:
       their names), truncated to a few thousand characters.
-- [ ] Result cleaning: first line only, quotes / Markdown / final
+- [x] Result cleaning: first line only, quotes / Markdown / final
       punctuation removed, spaces collapsed, capped at `maxTitleLength`
       and the 80-character cap of automatic titles; empty or failed
       result = keep the current title (logged, never shown as an error).
-- [ ] Never overwrite a title the user chose: the conversation records
+- [x] Never overwrite a title the user chose: the conversation records
       `titleSource: "words" | "model" | "user"` (rename sets `user`;
       branch keeps the original's title and source; missing = `words`).
       The automatic generation applies its result only while the source
       is still `words`, checked under the conversation lock when the
       result arrives.
-- [ ] Applying it goes through the rename path (`renamed` ws message:
+- [x] Applying it goes through the rename path (`renamed` ws message:
       sidebar link, options label, H1 `#conversation-title` and
       `document.title` in every tab, `applyRename()` in app.js) without
       moving the focus, without announcement, without changing
       `updatedAt`. Check: tab still on `/` when the answer arrives, an
       open rename dialog (its field is not changed under the user),
       pages rendered later get the new title from the server.
-- [ ] Cost: the title request's usage and cost stored in the
+- [x] Cost: the title request's usage and cost stored in the
       conversation (`titleUsage`, summed over generations), added to
       the totals cost (not to answers, tokens or context); totals
       refreshed (`totals` ws request) when a title arrives.
-- [ ] "Generate a title" link in the conversation options menu (only
+- [x] "Generate a title" link in the conversation options menu (only
       when `titleModel` is set): without JavaScript a POST form (page
       like the rename page, redirect to `return`); with JavaScript
       posted with fetch, status announced ("Generating the title…",
       then "Title: …" or the error, through `announce()`, since the
       user asked for it). Always applies its result (sets
       `titleSource: "model"`), from the first user message as above.
-- [ ] Mock: the title request is recognised (its instruction) and
+- [x] Mock: the title request is recognised (its instruction) and
       answered with a short fixed title built from the message;
       keyword `#titlefail` makes it fail, `#titleslow` delays it.
-- [ ] Strings in both locales; README (option, cost, recommended small
+- [x] Strings in both locales; README (option, cost, recommended small
       non-reasoning model).
-- [ ] Tests: cleaning, fallback, user rename wins (also a rename while
+- [x] Tests: cleaning, fallback, user rename wins (also a rename while
       the request runs), option off = no request, cost in the totals,
       menu link and route with and without JS.
+
+Implementation notes (2026-11-30): `server/titles.js` (instruction,
+`cleanTitle`, `createTitler`); built-in instruction in English, the first
+message sent between `<message>` tags as data, and an explicit title
+request in it ("Title: XYZ", "Set XYZ as the title", "Définis XYZ comme
+titre") is followed (user request: ChatGPT ignores such requests). Added
+`titleSystemPrompt` (null = built-in, `{words}` = `titleWords`);
+`titleMaxTokens` default 60 (an explicit title may be long);
+`titleExtraBody` merged over `extraBody`. The title request is never
+streamed and sends no session id. Usage stored in `titleUsage`
+`{requests, promptTokens, completionTokens, cost, costUnknown}` (a
+failed request has no usage: not counted). Totals: own line "Title
+generation: N requests, cost". Mock: also `#titleempty`, `#titlemd`.
 
 **Done when**: with the mock, a new conversation first shows the
 first-words title, then after the answer the generated title in the
