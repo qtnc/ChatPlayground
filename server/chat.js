@@ -5,7 +5,9 @@
 // the conversation.
 
 import { randomUUID } from 'node:crypto';
-import { renderMessageAt, renderError, displayOptions } from './views/messages.js';
+import {
+  renderMessageAt, renderError, displayOptions, liveTexts, liveBlockCounts, renderLiveBlocks, renderLiveMessage,
+} from './views/messages.js';
 import { LlmError } from './llm.js';
 import { layoutTitle, conversationOptionsLabel } from './views/layout.js';
 import { effectiveSettings } from './parameters.js';
@@ -111,6 +113,67 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   const maxTitleLength = config.maxTitleLength ?? DEFAULTS.maxTitleLength;
   const streaming = config.stream ?? DEFAULTS.stream;
   const keepPartialAnswer = config.keepPartialAnswer ?? DEFAULTS.keepPartialAnswer;
+  // Progressive display (step 23): conversationId -> {index, message (live,
+  // rebuilt by llm.js), sent: block counts already published, timer, last}.
+  const streamToBrowser = streaming && (config.streamToBrowser ?? DEFAULTS.streamToBrowser);
+  const liveInterval = config.streamToBrowserIntervalMs ?? DEFAULTS.streamToBrowserIntervalMs;
+  const live = new Map();
+
+  /** New output of a streamed answer: publish at most every liveInterval. */
+  function progress(id, message) {
+    const entry = live.get(id);
+    if (!entry) return;
+    entry.message = message;
+    if (entry.timer) return;
+    entry.timer = setTimeout(() => publishLive(id), Math.max(0, entry.last + liveInterval - Date.now()));
+    entry.timer.unref?.();
+  }
+
+  /**
+   * Publish the blocks completed since the last time (`partial`); nothing
+   * when no block was completed. Blocks are never re-sent or changed.
+   */
+  function publishLive(id) {
+    const entry = live.get(id);
+    if (!entry) return;
+    entry.timer = null;
+    entry.last = Date.now();
+    const texts = liveTexts(entry.message);
+    const counts = liveBlockCounts(texts, display);
+    if (counts.content <= entry.sent.content && counts.reasoning <= entry.sent.reasoning) return;
+    const from = entry.sent;
+    entry.sent = counts;
+    const cache = new Map(); // rendered once per language
+    notify(id, (ctx) => {
+      if (!cache.has(ctx.locale)) cache.set(ctx.locale, renderLiveBlocks(ctx, texts, entry.index, from, display));
+      return { type: 'partial', conversationId: id, index: entry.index, ...cache.get(ctx.locale) };
+    });
+  }
+
+  function endLive(id) {
+    const entry = live.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    live.delete(id);
+  }
+
+  /**
+   * Answer being streamed, for a page or a socket catching up (hello):
+   * every complete block so far. Null when none (or option off).
+   * @param {'blocks'|'html'} [as] blocks (`partial` message fields) or the
+   *   whole #answer-in-progress markup
+   */
+  function liveAnswer(id, ctx, as = 'blocks') {
+    const entry = live.get(id);
+    if (!entry?.message) return null;
+    const texts = liveTexts(entry.message);
+    if (as === 'html') {
+      const counts = liveBlockCounts(texts, display);
+      if (!counts.content && !counts.reasoning) return null;
+      return { index: entry.index, html: renderLiveMessage(ctx, texts, entry.index, display) };
+    }
+    return { index: entry.index, ...renderLiveBlocks(ctx, texts, entry.index, undefined, display) };
+  }
 
   /** Contents of every attachment of the messages: id -> Buffer (missing: absent). */
   async function loadFiles(conversationId, messages) {
@@ -215,7 +278,9 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         audio: { voice: config.audioVoice ?? DEFAULTS.audioVoice, format: config.audioFormat ?? DEFAULTS.audioFormat },
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
-      const done = jobs.start(id, async (signal) => llm.complete({ ...request, files: await loadFiles(id, conversation.messages) }, signal))
+      if (streamToBrowser) live.set(id, { index: index + 1, message: null, sent: { content: 0, reasoning: 0 }, timer: null, last: 0 });
+      const onProgress = streamToBrowser ? (message) => progress(id, message) : null;
+      const done = jobs.start(id, async (signal) => llm.complete({ ...request, files: await loadFiles(id, conversation.messages) }, signal, { onProgress }))
         .then((end) => withLock(id, () => finish(id, { index, userMessage, systemPromptName }, end)))
         .catch((err) => console.error(`Chat: cannot finish request of ${id}:`, err));
       finishing.add(done);
@@ -310,6 +375,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   }
 
   async function finish(id, { index, userMessage, systemPromptName }, end) {
+    endLive(id);
     const conversation = await storage.getConversation(id);
     if (!conversation) return; // deleted meanwhile
     const text = userMessage.content;
@@ -569,6 +635,6 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   }
 
   return {
-    send, stop, rename, remove, branch, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
+    send, stop, liveAnswer, rename, remove, branch, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
   };
 }

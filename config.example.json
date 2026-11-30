@@ -17,6 +17,8 @@
   "streamUsage": true,
   "maxRequestSeconds": 3600,
   "keepPartialAnswer": false,
+  "streamToBrowser": false,
+  "streamToBrowserIntervalMs": 1000,
   "audioVoice": "alloy",
   "audioFormat": "pcm16",
   "dataDir": "data",

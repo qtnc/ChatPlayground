@@ -22,7 +22,7 @@
 // A group never spans two pages (the first message of a page has a heading).
 
 import { html, raw } from './html.js';
-import { renderMarkdown } from '../markdown.js';
+import { renderMarkdown, renderCompleteBlocks } from '../markdown.js';
 import { normalizeUsage } from '../llm.js';
 import { clientAttachment } from '../attachments.js';
 import { audioTranscript } from '../generated.js';
@@ -314,6 +314,64 @@ ${info.map((line) => html`<p class="message-info">${line}</p>
 ${list.map((line) => html`<li>${line}</li>
 `)}</ul>
 ` : ''}</details>
+</div>
+`;
+}
+
+/**
+ * Texts of an answer being streamed (message rebuilt by llm.js).
+ * @returns {{content: string, reasoning: string}} reasoning '' when none
+ */
+export function liveTexts(message) {
+  if (!message) return { content: '', reasoning: '' };
+  return { content: contentText(message.content), reasoning: reasoningText({ raw: message }) ?? '' };
+}
+
+/** Number of complete blocks of an answer being streamed (see renderCompleteBlocks). */
+export function liveBlockCounts(texts, { showReasoning = true } = {}) {
+  return {
+    content: renderCompleteBlocks(texts.content, {}, Infinity).count,
+    reasoning: showReasoning ? renderCompleteBlocks(texts.reasoning, {}, Infinity).count : 0,
+  };
+}
+
+/**
+ * Complete blocks of an answer being streamed, rendered as in the final
+ * message (same options), from the given block numbers.
+ * @param {{content, reasoning}} texts see liveTexts()
+ * @param {number} index index the answer will have
+ * @param {{content: number, reasoning: number}} [from]
+ * @param {object} [options] displayOptions()
+ * @returns {{content: {start, blocks: string[]}, reasoning: {start, blocks: string[]}}}
+ */
+export function renderLiveBlocks(ctx, texts, index, from = { content: 0, reasoning: 0 }, { showReasoning = true, code = {} } = {}) {
+  const content = renderCompleteBlocks(texts.content, {
+    replies: repliesOptions(ctx, index), code: codeOptions(ctx, code, `message-${index + 1}-code`),
+  }, from.content);
+  const reasoning = showReasoning
+    ? renderCompleteBlocks(texts.reasoning, { code: codeOptions(ctx, code, `message-${index + 1}-reasoning-code`) }, from.reasoning)
+    : { blocks: [] };
+  return {
+    content: { start: from.content, blocks: content.blocks },
+    reasoning: { start: from.reasoning, blocks: reasoning.blocks },
+  };
+}
+
+/**
+ * Block of an answer being streamed (#answer-in-progress): H2 "N.
+ * Assistant, answer in progress", reasoning <details> (only once it has a
+ * complete block), content. data-blocks = number of blocks shown (app.js
+ * appends the next ones). Replaced by the stored message at the end.
+ */
+export function renderLiveMessage(ctx, texts, index, options = {}) {
+  const { content, reasoning } = renderLiveBlocks(ctx, texts, index, undefined, options);
+  return html`<div class="message message-assistant message-live" id="answer-in-progress" data-index="${index}">
+<h2 id="answer-in-progress-heading" tabindex="-1">${ctx.t('message.headingLive', { n: index + 1, role: ctx.t('message.assistant') })}</h2>
+<details class="reasoning"${reasoning.blocks.length ? '' : html` hidden`}>
+<summary>${ctx.t('message.reasoningLive')}</summary>
+<div class="reasoning-content markdown" data-blocks="${reasoning.blocks.length}">${raw(reasoning.blocks.join(''))}</div>
+</details>
+<div class="message-content markdown" data-blocks="${content.blocks.length}">${raw(content.blocks.join(''))}</div>
 </div>
 `;
 }

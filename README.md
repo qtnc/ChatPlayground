@@ -70,7 +70,10 @@ Accessibility is a primary requirement, not a polish step:
   ("N. role, date"), so messages can be reached with the headings list.
 - A single live region, used only for short status announcements, never
   for message content. The answer is streamed between the server and the
-  provider, but the page receives it complete, in one piece. No
+  provider; by default the page receives it complete, in one piece. With
+  `streamToBrowser`, complete paragraphs, lists and tables are added to
+  an "answer in progress" block (no live region, nothing already shown
+  ever changes, the focus does not move). No
   auto-scroll, no infinite scroll: pagination is explicit.
 - After an answer, focus can move to it (option `focusOnAnswer`).
 - Target screen readers: JAWS, NVDA, VoiceOver, TalkBack, with Chrome,
@@ -150,11 +153,13 @@ Options (all optional, defaults shown in `config.example.json`):
 | `extraHeaders` | Headers added to every request. |
 | `messagesPerPage`, `conversationsPerPage` | Pagination sizes. |
 | `modelsRefreshHours` | How long the `/models` list is cached. |
-| `stream` | Stream answers from the provider (default `true`; the browser still gets the whole answer at once). `false` = one plain JSON response, for a provider that does not stream well. |
+| `stream` | Stream answers from the provider (default `true`; the browser gets the whole answer at once unless `streamToBrowser`). `false` = one plain JSON response, for a provider that does not stream well. |
 | `streamUsage` | Ask for the token usage at the end of a stream (`stream_options.include_usage`, needed by OpenAI and Groq). `false` for a server refusing it. |
 | `requestTimeoutSeconds` | When streaming: longest time without receiving anything (the first data included: a local model may read a long prompt for minutes). Without streaming: time limit of one answer. |
 | `maxRequestSeconds` | When streaming: time limit of one whole answer (`0` = none; default 3600). |
 | `keepPartialAnswer` | When a streamed answer is stopped or fails after part of it arrived: `false` (default) drops it and puts your message back in the field; `true` keeps the part received, marked "Incomplete answer" (sent back to the model as plain text). |
+| `streamToBrowser` | Show a streamed answer while it arrives (default `false`): an "answer in progress" block, to which only complete paragraphs, lists, tables and code blocks are added (never changed once shown). When on, the focus never moves to the answer (`focusOnAnswer` is ignored). |
+| `streamToBrowserIntervalMs` | With `streamToBrowser`: shortest time between two updates of the page (default 1000). |
 | `audioVoice`, `audioFormat` | Voice and format asked from audio output models (default `alloy`, `pcm16`). |
 | `dataDir` | Folder of the stored data. |
 | `showReasoning` | Show the model's reasoning when returned. |

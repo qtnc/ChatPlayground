@@ -631,6 +631,83 @@
       return { text, attachments };
     }
 
+    // ---- Answer being streamed (server option streamToBrowser): block
+    // #answer-in-progress at the end of the messages, rendered by the server
+    // with the page or built here at the first `partial`. Complete blocks
+    // (HTML from the server) are only appended, never replaced: content a
+    // screen reader user may be reading never changes. No live region, no
+    // focus move; the block is replaced by the stored message at the end.
+    function liveBlock() {
+      return document.getElementById('answer-in-progress');
+    }
+
+    function createLiveBlock(index) {
+      const el = document.createElement('div');
+      el.className = 'message message-assistant message-live';
+      el.id = 'answer-in-progress';
+      el.dataset.index = String(index);
+      const h2 = document.createElement('h2');
+      h2.id = 'answer-in-progress-heading';
+      h2.tabIndex = -1;
+      h2.textContent = t('liveHeading', { n: index + 1 });
+      const details = document.createElement('details');
+      details.className = 'reasoning';
+      details.hidden = true;
+      const summary = document.createElement('summary');
+      summary.textContent = t('liveReasoning');
+      const reasoning = document.createElement('div');
+      reasoning.className = 'reasoning-content markdown';
+      reasoning.dataset.blocks = '0';
+      details.append(summary, reasoning);
+      const content = document.createElement('div');
+      content.className = 'message-content markdown';
+      content.dataset.blocks = '0';
+      el.append(h2, details, content);
+      messagesEl.append(el);
+      return el;
+    }
+
+    /** Append the blocks of `part` ({start, blocks}) not shown yet. */
+    function appendBlocks(container, part) {
+      if (!container || !part || !Array.isArray(part.blocks)) return false;
+      const have = Number(container.dataset.blocks) || 0;
+      const total = part.start + part.blocks.length;
+      if (total <= have) return false;
+      container.insertAdjacentHTML('beforeend', part.blocks.slice(Math.max(0, have - part.start)).join(''));
+      container.dataset.blocks = String(total);
+      return true;
+    }
+
+    /** Show new blocks of the answer being streamed ({index, content, reasoning}). */
+    function applyLive(live) {
+      if (!live || pageOf(live.index) !== page) return;
+      let el = liveBlock();
+      if (el && Number(el.dataset.index) !== live.index) {
+        el.remove();
+        el = null;
+      }
+      if (!el) {
+        if (!live.content?.blocks?.length && !live.reasoning?.blocks?.length) return;
+        el = createLiveBlock(live.index);
+      }
+      if (appendBlocks(el.querySelector('.reasoning-content'), live.reasoning)) {
+        el.querySelector('details.reasoning').hidden = false;
+      }
+      appendBlocks(el.querySelector(':scope > .message-content'), live.content);
+    }
+
+    /**
+     * Remove the answer being streamed.
+     * @returns {boolean} it held the focus (lost with it: the caller moves it)
+     */
+    function removeLive() {
+      const el = liveBlock();
+      if (!el) return false;
+      const hadFocus = el.contains(document.activeElement);
+      el.remove();
+      return hadFocus;
+    }
+
     function removeErrors() {
       for (const el of messagesEl.querySelectorAll('.message-error')) el.remove();
     }
@@ -812,7 +889,9 @@
       if (!mine(msg)) return;
       setMessageCount(Math.max(messageCount, msg.messageCount));
       setWaiting(false);
+      const liveHadFocus = removeLive();
       const target = insertMessage(msg.index, msg.html);
+      if (liveHadFocus) target?.focus(); // the focus was in the replaced block
       refreshTotals();
       if (msg.errorHtml) {
         // Partial answer kept after an error: the error is shown after it.
@@ -826,6 +905,10 @@
       focusAnswer(target);
     });
 
+    connection.on('partial', (msg) => {
+      if (mine(msg) && waiting) applyLive(msg);
+    });
+
     // Model or parameters changed (this tab or another one).
     connection.on('settings', (msg) => {
       if (mine(msg)) refreshTotals();
@@ -834,9 +917,11 @@
     connection.on('stopped', (msg) => {
       if (!mine(msg)) return;
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
+      const liveHadFocus = removeLive();
       setMessageCount(msg.messageCount);
       setWaiting(false);
       restoreText(msg.text, msg.attachments);
+      if (liveHadFocus) prompt.focus();
       announce(t('requestStopped'));
     });
 
@@ -844,12 +929,15 @@
       if (!mine(msg)) return;
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
       if (typeof msg.messageCount === 'number') setMessageCount(msg.messageCount);
+      const liveHadFocus = removeLive();
       setWaiting(false);
       restoreText(msg.text, msg.attachments);
       removeErrors();
       messagesEl.insertAdjacentHTML('beforeend', msg.html);
       announce(t('requestFailed'));
-      focusAnswer(messagesEl.querySelector('.message-error:last-child h2'));
+      const errorHeading = messagesEl.querySelector('.message-error:last-child h2');
+      if (liveHadFocus) errorHeading?.focus();
+      else focusAnswer(errorHeading);
     });
 
     // After each (re)connection: catch up with what happened meanwhile.
@@ -881,6 +969,8 @@
         if (wasWaiting && !state.pending) restoreText(removed?.text ?? null, removed?.attachments);
       }
       setWaiting(state.pending);
+      if (state.pending) applyLive(state.live);
+      else removeLive();
       if (wasWaiting && !state.pending) {
         if (answered) {
           announce(t('answerReceived'));
@@ -1649,6 +1739,33 @@
     });
   }
 
+  // ---- Media players (generated audio). Just after an <audio> element is
+  // displayed (page load, new answer), its file is not loaded yet and
+  // Chrome exposes it as "Unable to play media"; JAWS kept that text even
+  // once the file was playable (user report, 2026-11-30). When the
+  // metadata is loaded, the aria-label is set again so that Chrome
+  // recomputes the accessible name and notifies screen readers. The label
+  // itself does not change: no effect elsewhere.
+  function setupMediaNames() {
+    const refreshed = new WeakSet(); // once per element
+    const refresh = (el) => {
+      const label = el.getAttribute('aria-label');
+      if (label === null || refreshed.has(el)) return;
+      refreshed.add(el);
+      el.removeAttribute('aria-label');
+      // A timer, not requestAnimationFrame (not run in a hidden tab).
+      setTimeout(() => el.setAttribute('aria-label', label), 50);
+    };
+    // Media events do not bubble: listened to in the capture phase.
+    document.addEventListener('loadedmetadata', (event) => {
+      if (event.target instanceof HTMLMediaElement) refresh(event.target);
+    }, true);
+    for (const el of document.querySelectorAll('audio, video')) {
+      if (el.readyState >= HTMLMediaElement.HAVE_METADATA) refresh(el);
+    }
+  }
+
+  setupMediaNames();
   setupSidebar();
   setupCopyButtons();
   setupBranchForms();

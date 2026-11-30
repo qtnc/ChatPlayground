@@ -297,6 +297,16 @@ accessibility checks". Run them only when the user asks.
   answer with `incomplete: "stopped" | "error"` (notice before the
   content; re-sent as `{role, content}` only). `firstTokenMs` stored
   and shown as "Time to first token".
+- Progressive display (step 23, `streamToBrowser`, default off, needs
+  `stream`): only complete top-level Markdown blocks
+  (`renderCompleteBlocks`: all but the last), rendered by the server as
+  in the final message, pushed as `partial` (append-only block lists
+  with `start`) at most every `streamToBrowserIntervalMs`; block
+  `#answer-in-progress` (H2 "N. Assistant, answer in progress")
+  rendered with the page or built by app.js, which only appends missing
+  blocks (`data-blocks`) and never re-renders. Replaced by the stored
+  message at the end (user's first choice). On = focus never moves
+  (`focusOnAnswer` forced to `never`); no announcement at the start.
 - Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
   `maxMessageLength`, `maxTitleLength` (characters),
   `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`

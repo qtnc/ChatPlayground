@@ -9,7 +9,9 @@
 // Client -> server            Server -> client
 //   ping                        pong
 //   hello {conversationId}      state {conversationId, pending, startedAt,
-//                                      messageCount, lastPage}
+//                                      messageCount, lastPage, live}
+//                               (live: answer being streamed, as in
+//                               `partial` with start 0, or null)
 //                               fail {error: not_found} if the conversation
 //                               does not exist (the socket is then not
 //                               subscribed to anything)
@@ -37,6 +39,10 @@
 //
 // Pushed to every subscriber of a conversation (see chat.js):
 //   userMessage {conversationId, index, messageCount, html}
+//   partial {conversationId, index, content: {start, blocks}, reasoning:
+//           {start, blocks}} (streamToBrowser: blocks of the answer being
+//           streamed completed since the last one; blocks: HTML strings,
+//           block numbers start.., never changed once sent)
 //   answer  {conversationId, index, messageCount, html}
 //   stopped {conversationId, removedIndex, text, attachments, messageCount}
 //   error   {conversationId, removedIndex, text, attachments, messageCount, html}
@@ -153,9 +159,9 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
   }
 
   /** Current state of a conversation, as sent after hello. */
-  async function conversationState(conversationId) {
+  async function conversationState(conversationId, ctx) {
     if (!conversationId) {
-      return { conversationId: null, pending: false, startedAt: null, messageCount: 0, lastPage: 1 };
+      return { conversationId: null, pending: false, startedAt: null, messageCount: 0, lastPage: 1, live: null };
     }
     const loaded = await chat.loadForDisplay(conversationId);
     if (!loaded) return null;
@@ -167,6 +173,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
       startedAt: jobs?.startedAt(conversationId) ?? null,
       messageCount,
       lastPage: paginate(messageCount, undefined, perPage, 'last').pageCount,
+      live: chat.liveAnswer?.(conversationId, ctx) ?? null,
     };
   }
 
@@ -179,7 +186,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
         send(socket, { type: 'fail', id: msg.id, error: 'invalid_request' });
         return;
       }
-      const state = await conversationState(conversationId);
+      const state = await conversationState(conversationId, socket.ctx);
       if (!state) {
         unsubscribe(socket);
         send(socket, { type: 'fail', id: msg.id, error: 'not_found' });

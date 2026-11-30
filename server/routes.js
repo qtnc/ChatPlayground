@@ -45,7 +45,10 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   const router = express.Router();
   const perPage = config.conversationsPerPage ?? DEFAULT_CONVERSATIONS_PER_PAGE;
   const messagesPerPage = config.messagesPerPage ?? DEFAULT_MESSAGES_PER_PAGE;
-  const clientConfig = { focusOnAnswer: config.focusOnAnswer ?? 'auto' };
+  // Streamed answers shown progressively: the focus never moves (the user
+  // may already be reading the answer).
+  const streamToBrowser = (config.stream ?? DEFAULTS.stream) && (config.streamToBrowser ?? DEFAULTS.streamToBrowser);
+  const clientConfig = { focusOnAnswer: streamToBrowser ? 'never' : config.focusOnAnswer ?? 'auto' };
   const display = { ...displayOptions(config), perPage: messagesPerPage };
   const limit = (key) => config[key] ?? DEFAULTS[key];
   const maxAttachmentSize = limit('maxAttachmentSize');
@@ -175,6 +178,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       pagination,
       display,
       pending: jobs?.isPending(conversation.id) ?? false,
+      live: chat?.liveAnswer?.(conversation.id, req, 'html') ?? null,
       promptText: loaded.removedText ?? '',
       attachments: attachmentsOptions(req, conversation.settings, loaded.removedAttachments ?? []),
       maxMessageLength,

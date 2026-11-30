@@ -94,10 +94,10 @@ test('ping and protocol errors', async () => {
 test('hello returns the conversation state', async () => {
   const c = await client();
   assert.deepEqual(await c.request('hello', { conversationId: conv.id }), {
-    type: 'state', id: 1, conversationId: conv.id, pending: false, startedAt: null, messageCount: 6, lastPage: 3,
+    type: 'state', id: 1, conversationId: conv.id, pending: false, startedAt: null, messageCount: 6, lastPage: 3, live: null,
   });
   assert.deepEqual(await c.request('hello', { conversationId: null }), {
-    type: 'state', id: 2, conversationId: null, pending: false, startedAt: null, messageCount: 0, lastPage: 1,
+    type: 'state', id: 2, conversationId: null, pending: false, startedAt: null, messageCount: 0, lastPage: 1, live: null,
   });
   assert.equal((await c.request('hello', { conversationId: randomUUID() })).error, 'not_found');
   assert.equal((await c.request('hello', { conversationId: '../x' })).error, 'not_found');

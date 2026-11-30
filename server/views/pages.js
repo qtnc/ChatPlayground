@@ -35,6 +35,8 @@ export function messagePagination(ctx, p, { conversationId, cpage = 1, position 
  * @param {Array} [options.messages] all stored messages of the conversation
  * @param {object} [options.display] displayOptions() of messages.js
  * @param {object} [options.pagination] paginate() result for the messages
+ * @param {{index, html}|null} [options.live] answer being streamed
+ *   (shown at the end of the messages when it belongs to the page)
  * @param {boolean} [options.pending] a request is in progress: rendered in
  *   the waiting state (stop button visible, send button hidden)
  * @param {string} [options.promptText] initial text of the prompt textarea
@@ -50,7 +52,7 @@ export function messagePagination(ctx, p, { conversationId, cpage = 1, position 
  *   before sending, and by the server)
  */
 export function conversationBody(req, {
-  title, messages = [], pagination = null, display = {}, pending = false, promptText = '', conversationId = null, cpage = 1, modelLine = '', totals = null,
+  title, messages = [], pagination = null, display = {}, pending = false, live = null, promptText = '', conversationId = null, cpage = 1, modelLine = '', totals = null,
   attachments = {}, maxMessageLength = DEFAULTS.maxMessageLength,
 }) {
   const p = pagination ?? { page: 1, pageCount: 1, perPage: 20, total: 0, start: 0, end: 0 };
@@ -58,7 +60,7 @@ export function conversationBody(req, {
   return html`<h1 id="conversation-title">${title}</h1>
 <div id="pagination-top">${nav('top')}</div>
 <div id="messages" class="messages" data-page="${p.page}" data-page-count="${p.pageCount}" data-per-page="${p.perPage}" data-message-count="${p.total}">
-${renderMessages(req, messages, p.start, p.end, { ...display, conversationId })}</div>
+${renderMessages(req, messages, p.start, p.end, { ...display, conversationId })}${live && live.index >= p.start && live.index < p.start + p.perPage ? live.html : ''}</div>
 <div id="pagination-bottom">${nav('bottom')}</div>
 <p id="new-messages-notice" class="notice" hidden></p>
 <p id="waiting-notice" class="notice waiting-notice"${pending ? '' : html` hidden`}>${req.t('prompt.waiting')}</p>

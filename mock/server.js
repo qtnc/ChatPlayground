@@ -2,7 +2,7 @@
 // development without spending real quota. Fully independent from server/
 // (no shared code); the application is pointed at it through "baseUrl".
 //
-// Usage: node mock/server.js [--port 3001] [--delay 800] [--slow 15000] [--keepalive 1000] [--chunk-delay 20] [--strict] [--verbose]
+// Usage: node mock/server.js [--port 3001] [--delay 800] [--slow 5000] [--keepalive 1000] [--chunk-delay 20] [--slow-chunk-delay 300] [--strict] [--verbose]
 //   --strict      every request is checked like #strict below
 //
 // Endpoints:
@@ -18,7 +18,8 @@
 //   #timeout      never answers (until the client aborts)
 //   #slow         answers after --slow ms instead of --delay ms
 //   #long         long multi-section answer
-//   #reasoning    include reasoning text (also when the request asks for reasoning)
+//   #reasoning    include reasoning text, 3 paragraphs (also when the
+//                 request asks for reasoning); streamed in 16-character pieces
 //   #nousage      no usage object
 //   #nocost       usage without cost (like Groq: the app computes it from prices)
 //   #empty        empty content
@@ -40,7 +41,9 @@
 //   in an extra chunk when stream_options.include_usage, else in the last
 //   one, like OpenRouter), then [DONE]. HTTP errors (#error4xx/5xx) are
 //   not streamed; #error200 becomes an error event.
-//   #slow         (streamed) chunks 5 times slower too
+//   #slow         (streamed) then chunks of 16 characters every
+//                 --slow-chunk-delay ms (default 300: about 50 characters
+//                 per second, to watch the progressive display)
 //   #stall        (streamed) stops sending after 3 chunks, connection open
 //   #streamerror  (streamed) error event after 3 chunks
 //   #cut          (streamed) connection closed after 3 chunks, no [DONE]
@@ -190,7 +193,7 @@ function makePcmTone() {
 }
 const pcmTone = makePcmTone();
 
-export function createMockServer({ delay = 800, slow = 15000, strict = false, verbose = false, log = console.log, keepAlive = 1000, chunkDelay = 20 } = {}) {
+export function createMockServer({ delay = 800, slow = 15000, strict = false, verbose = false, log = console.log, keepAlive = 1000, chunkDelay = 20, slowChunkDelay = null } = {}) {
   const modelsFixture = fs.readFileSync(path.join(FIXTURES, 'models.json'));
   const samplePng = fs.readFileSync(path.join(FIXTURES, 'sample.png')).toString('base64');
   const sampleWav = fs.readFileSync(path.join(FIXTURES, 'sample.wav')).toString('base64');
@@ -230,7 +233,11 @@ ${BUTTONS_BLOCK}`;
     }
 
     const wantsReasoning = keywords.has('#reasoning') || (body.reasoning && body.reasoning.effort !== 'none' && body.reasoning.enabled !== false);
-    const reasoningText = wantsReasoning ? `The user is on turn ${turn}. I should produce a mock answer with some Markdown.` : null;
+    const reasoningText = wantsReasoning
+      ? [`The user is on turn ${turn}. I should produce a mock answer with some Markdown.`,
+        'First, I will think about the structure: a heading, a few paragraphs, maybe a list or a table.',
+        'Then I will write the answer itself, keeping it short and clear.'].join(String.fromCharCode(10, 10))
+      : null;
 
     const message = { role: 'assistant', content, refusal: null };
     if (images.length) message.images = images;
@@ -302,7 +309,7 @@ ${BUTTONS_BLOCK}`;
     };
     const chunks = [];
     if (message.reasoning) {
-      for (const p of pieces(message.reasoning, Math.ceil(message.reasoning.length / 3))) {
+      for (const p of pieces(message.reasoning, 16)) {
         chunks.push(chunk({ role: 'assistant', content: '', reasoning: p, reasoning_details: [{ type: 'reasoning.text', text: p, format: 'unknown', index: 0 }] }));
       }
     }
@@ -337,7 +344,7 @@ ${BUTTONS_BLOCK}`;
     const send = (data) => res.write(`data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`);
     const timers = [];
     const keepAliveTimer = setInterval(() => res.write(': OPENROUTER PROCESSING\n\n'), keepAlive);
-    const step = keywords.has('#slow') ? chunkDelay * 5 : chunkDelay;
+    const step = keywords.has('#slow') ? slowChunkDelay ?? chunkDelay * 5 : chunkDelay;
     timers.push(setTimeout(() => {
       clearInterval(keepAliveTimer);
       if (keywords.has('#error200')) {
@@ -464,14 +471,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     options: {
       port: { type: 'string', default: process.env.MOCK_PORT || '3001' },
       delay: { type: 'string', default: '800' },
-      slow: { type: 'string', default: '15000' },
+      slow: { type: 'string', default: '5000' },
       keepalive: { type: 'string', default: '1000' },
       'chunk-delay': { type: 'string', default: '20' },
+      'slow-chunk-delay': { type: 'string', default: '300' },
       strict: { type: 'boolean', default: false },
       verbose: { type: 'boolean', default: false },
     },
   });
-  const server = createMockServer({ delay: Number(values.delay), slow: Number(values.slow), keepAlive: Number(values.keepalive), chunkDelay: Number(values['chunk-delay']), strict: values.strict, verbose: values.verbose });
+  const server = createMockServer({ delay: Number(values.delay), slow: Number(values.slow), keepAlive: Number(values.keepalive), chunkDelay: Number(values['chunk-delay']), slowChunkDelay: Number(values['slow-chunk-delay']), strict: values.strict, verbose: values.verbose });
   server.on('error', (err) => {
     console.error(err.code === 'EADDRINUSE' ? `Mock: port ${values.port} already in use.` : `Mock error: ${err.message}`);
     process.exit(1);

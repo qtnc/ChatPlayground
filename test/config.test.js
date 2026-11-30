@@ -61,6 +61,8 @@ test('clear errors', () => {
     [{ apiKeyFile: 'test.key', maxRequestSeconds: -1 }, /"maxRequestSeconds"/],
     [{ apiKeyFile: 'test.key', audioVoice: '' }, /"audioVoice"/],
     [{ apiKeyFile: 'test.key', audioFormat: 'pcm' }, /"audioFormat"/],
+    [{ apiKeyFile: 'test.key', streamToBrowser: 'on' }, /"streamToBrowser"/],
+    [{ apiKeyFile: 'test.key', streamToBrowserIntervalMs: 0 }, /"streamToBrowserIntervalMs"/],
   ];
   for (const [config, pattern] of cases) {
     const dir = tempProject(config);

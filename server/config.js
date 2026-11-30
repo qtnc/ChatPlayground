@@ -30,6 +30,11 @@ export const DEFAULTS = Object.freeze({
   // Stop / error after part of a streamed answer: keep it, marked
   // incomplete (true), or drop it and put the message back (false).
   keepPartialAnswer: false,
+  // Progressive display of streamed answers in the browser (complete
+  // blocks only, published at most every streamToBrowserIntervalMs);
+  // when on, the focus never moves to the answer (focusOnAnswer ignored).
+  streamToBrowser: false,
+  streamToBrowserIntervalMs: 1000,
   // Audio output (models with "audio" output, streaming only).
   audioVoice: 'alloy',
   audioFormat: 'pcm16',
@@ -119,12 +124,13 @@ function validate(cfg) {
     throw new ConfigError('"modelsRefreshHours" must be a positive number.');
   }
   checkPositiveInt(cfg, 'requestTimeoutSeconds', 86400);
-  for (const key of ['stream', 'streamUsage', 'keepPartialAnswer']) {
+  for (const key of ['stream', 'streamUsage', 'keepPartialAnswer', 'streamToBrowser']) {
     if (typeof cfg[key] !== 'boolean') throw new ConfigError(`"${key}" must be true or false.`);
   }
   if (!Number.isInteger(cfg.maxRequestSeconds) || cfg.maxRequestSeconds < 0 || cfg.maxRequestSeconds > 7 * 86400) {
     throw new ConfigError(`"maxRequestSeconds" must be an integer between 0 (no limit) and ${7 * 86400} (got ${JSON.stringify(cfg.maxRequestSeconds)}).`);
   }
+  checkPositiveInt(cfg, 'streamToBrowserIntervalMs', 60000);
   checkString(cfg, 'audioVoice');
   if (!AUDIO_FORMATS.includes(cfg.audioFormat)) {
     throw new ConfigError(`"audioFormat" must be one of: ${AUDIO_FORMATS.join(', ')}.`);

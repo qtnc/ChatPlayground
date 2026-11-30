@@ -40,8 +40,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 - **Step 21 done** (generated files, code block improvements, syntax
   highlighting; 2026-11-29).
 - **Step 22 done** (server-side streaming and audio output,
-  2026-11-30). **Next: step 23** (progressive display in the browser,
-  to detail with the user first), then 24 (generated titles),
+  2026-11-30).
+- **Step 23 done** (progressive display in the browser,
+  `streamToBrowser`, tested by the user with JAWS; 2026-11-30).
+  **Next: step 24** (generated titles), then
   25 (tool loop and workspace file tools) and 26 (workspace pages, to
   detail first). A real image generation request is still to do, with
   the user's agreement (paid models only).
@@ -919,6 +921,17 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   audio output (PCM16 -> WAV); mock streaming; capture tool `stream`
   command; README. Next step must know: the ws `answer` message may
   carry `incomplete` and `errorHtml` (app.js handles both).
+- 2026-11-30 — Step 23 implemented (user test pending): config
+  `streamToBrowser` / `streamToBrowserIntervalMs`,
+  `renderCompleteBlocks()`, `onProgress` in `llm.complete()`, ws push
+  `partial` and `state.live`, `#answer-in-progress` block (server-rendered
+  on pages, appended by app.js), focus never moves when on, mock `#slow`
+  streams slowly. Enabled in the local `config.json`, `config.mock.json`
+  and `config.groq.local.json` for the user's tests. 191 tests.
+- 2026-11-30 — Step 23 done: user test with JAWS 2027 + Chrome fine
+  (reading position kept; design kept as is). Audio player fix: JAWS
+  read Chrome's "Unable to play media" name given before the file
+  loads; app.js re-sets the aria-label after `loadedmetadata`.
 
 ## 0. Architecture overview
 
@@ -1755,28 +1768,61 @@ real audio (paid models, later).
 ### Step 23 — Progressive display in the browser
 
 Follow-up of step 22, done right after it (user decision 2026-11-30:
-finish streaming before the tools). To detail and test with the user
-(JAWS + Chrome, then NVDA / VoiceOver). Planned content:
-- Option `streamToBrowser` (config, default `false`); later a per-user
-  preference (with `focusOnAnswer`, see "Later"), maybe a per-browser
-  choice stored in localStorage. Off = exactly today's behaviour.
-- The server publishes the partial answer (throttled: at most every
-  ~1 s, never per token) to the sockets of the conversation; a page
-  rendered or resynced (`hello`) during the answer gets the partial
-  text so far.
-- Accessible display: a "answer in progress" block after the last
-  message, no live region for its content (rule unchanged: only short
-  status announcements; no `aria-busy` either: useless outside a live
-  region, user remark), no focus move, no scrolling. Only completed
-  blocks (paragraphs, whole lists, tables, closed code fences; user
-  agreed) are appended, never re-rendered: nodes a screen reader user
-  may be reading are never replaced. The unfinished last block is not
-  shown until complete.
-- Reasoning shown the same way inside its collapsed `<details>`.
-- At the end: the block is replaced by the server-rendered message as
-  today (same focus rule `focusOnAnswer`, same announcement).
-- To check: how JAWS / NVDA virtual buffers react to appended content
-  (reading position kept?).
+finish streaming before the tools). User answers (2026-11-30): replace
+the block by the stored message at the end (first try; if it disturbs
+reading, keep the shown blocks and only add the rest); with
+`streamToBrowser` the focus never moves to the answer; no announcement
+when the answer starts (the heading appearing is enough); one update
+per second at most (first try, may be slowed down).
+
+- [x] Config `streamToBrowser` (default `false`; needs `stream`) and
+  `streamToBrowserIntervalMs` (default 1000): `DEFAULTS`, validation,
+  `config.example.json`, README. Off = exactly the step 22 behaviour.
+  Later maybe a per-user preference (with `focusOnAnswer`, see "Later").
+- [x] Complete blocks: `renderCompleteBlocks(text, options, from)` in
+  `markdown.js`: every top-level block but the last one (an unclosed
+  fence runs to the end, so it stays last), each rendered with the
+  tokens of the whole text (same options, same code block numbering).
+- [x] `llm.complete(request, signal, {onProgress})`: called with the live
+  rebuilt message after each read bringing output.
+- [x] `chat.js`: live state per conversation; publishes `partial
+  {conversationId, index, content: {start, blocks}, reasoning: {start,
+  blocks}}` at most every interval and only when blocks were completed
+  (rendered once per language); never after the answer;
+  `chat.liveAnswer(id, ctx, 'blocks' | 'html')` for `hello` (`state.live`)
+  and for a page rendered during the answer.
+- [x] Display: `#answer-in-progress` at the end of `#messages`, H2 "N.
+  Assistant, answer in progress", reasoning `<details>` "Reasoning (in
+  progress)" (hidden until it has a block), content; `data-blocks`
+  counts the blocks shown; app.js only appends the missing ones (page
+  render, `partial`, `state` after a reconnection). No live region, no
+  `aria-busy`, no focus move, no scrolling. Only on the page the answer
+  belongs to.
+- [x] End: the block is removed and the stored message inserted (same
+  announcement); stop / error / interrupted: the block is removed.
+  Focus inside the removed block (e.g. a copy button) goes to the new
+  message heading (answer), the error heading or the prompt (stop).
+- [x] `streamToBrowser` forces `focusOnAnswer: "never"` (client config).
+- [x] Mock: `#slow` streams 16 characters every `--slow-chunk-delay` ms
+  (default 300, about 50 characters per second); reasoning in 3
+  paragraphs, streamed in small pieces; default `--slow` 5000 ms.
+- [x] Tests (`test/live.test.js`): block splitting and numbering,
+  pushes contiguous / throttled / identical to the final rendering,
+  nothing after the answer, stop, option off, live markup, page
+  rendered during the answer, focus rule; config errors.
+- [x] Browser check with the mock: blocks appended, first paragraph node
+  kept until the end, focus left in the prompt, "Answer received"; page
+  reloaded during the answer shows the blocks so far and goes on; stop.
+- [x] User test with JAWS 2027 + Chrome (2026-11-30): the virtual cursor
+  never jumped while blocks were appended; replacement at the end and
+  1 s interval kept as they are. NVDA / VoiceOver still to try.
+- [x] Fix found while testing (#audio): just after an `<audio>` element
+  is displayed, Chrome names it "Unable to play media" (file not loaded
+  yet) and JAWS kept that text ("Start of group Unable to play media")
+  although the player worked. app.js sets the aria-label again once the
+  metadata is loaded (`setupMediaNames`), so Chrome recomputes the name.
+
+Done when: the boxes above are ticked, the user test included.
 
 ### Step 24 — Generated titles
 

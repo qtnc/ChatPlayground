@@ -189,12 +189,16 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
    * @param {object} request {model, messages (stored format), systemPrompt,
    *   settings, sessionId, pricing?, files?, modalities?, audio?}
    * @param {AbortSignal} [signal] aborts the request (stop button)
+   * @param {object} [options]
+   * @param {(message: object) => void} [options.onProgress] streamed only:
+   *   called after each piece of output with the message being rebuilt
+   *   (live object, same shape as the final one; read it, never change it)
    * @returns {Promise<{id, model, provider, message, finishReason, usage, cost, durationMs, firstTokenMs}>}
    *   firstTokenMs: time until the first output (streamed only, else null)
    * @throws {LlmError} with `partial` (a result) when streamed output had
    *   already arrived
    */
-  async function complete(request, signal) {
+  async function complete(request, signal, { onProgress = null } = {}) {
     const body = buildRequestBody({
       ...request,
       extraBody: config.extraBody,
@@ -205,7 +209,7 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
       stream,
       streamUsage: config.streamUsage ?? DEFAULTS.streamUsage,
     });
-    return stream ? completeStreamed(body, request, signal) : completeJson(body, request, signal);
+    return stream ? completeStreamed(body, request, signal, onProgress) : completeJson(body, request, signal);
   }
 
   function networkError(err, elapsed) {
@@ -284,7 +288,7 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
    * data, keep-alive comments included, for that long, the first byte
    * too); `maxRequestSeconds` caps the whole request (0 = no cap).
    */
-  async function completeStreamed(body, request, signal) {
+  async function completeStreamed(body, request, signal, onProgress = null) {
     const started = Date.now();
     const elapsed = () => Date.now() - started;
     const timer = new AbortController();
@@ -369,10 +373,18 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
         const { value, done } = await reader.read();
         if (done) break;
         touch();
+        const before = acc.chunks;
         const finished = handle(parser.feed(decoder.decode(value, { stream: true })), false);
         if (finished) {
           reader.cancel().catch(() => {});
           return finished;
+        }
+        if (onProgress && acc.chunks !== before && acc.hasOutput()) {
+          try {
+            onProgress(acc.message);
+          } catch (err) {
+            console.error('LLM: progress callback failed:', err);
+          }
         }
       }
       return handle([...parser.feed(decoder.decode()), ...parser.end()], true);

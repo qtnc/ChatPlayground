@@ -210,3 +210,35 @@ const withBreaks = createRenderer({ breaks: true });
 export function renderMarkdown(text, { breaks = false, replies = null, code = null } = {}) {
   return (breaks ? withBreaks : standard).render(typeof text === 'string' ? text : '', { replies, code });
 }
+
+/**
+ * Complete top-level blocks of a Markdown text being received (streamed
+ * answer): every block except the last one, which may still grow (an
+ * unclosed code fence runs to the end of the text, so it stays last until
+ * it is closed). Each block is rendered as renderMarkdown() would render
+ * it inside the whole text (same options, same code block numbering).
+ * @param {string} text
+ * @param {object} [options] as renderMarkdown()
+ * @param {number} [from] first block to return (earlier ones are still
+ *   rendered, for the numbering); Infinity = count only, nothing rendered
+ * @returns {{count: number, blocks: string[]}} count of complete blocks,
+ *   HTML of blocks from..count-1
+ */
+export function renderCompleteBlocks(text, { breaks = false, replies = null, code = null } = {}, from = 0) {
+  const md = breaks ? withBreaks : standard;
+  const env = { replies, code };
+  const tokens = md.parse(typeof text === 'string' ? text : '', env);
+  // A top-level block starts at a level-0 token that is not a closing one.
+  const starts = [];
+  tokens.forEach((token, i) => {
+    if (token.level === 0 && token.nesting !== -1) starts.push(i);
+  });
+  const count = Math.max(0, starts.length - 1);
+  const blocks = [];
+  if (from >= count) return { count, blocks };
+  for (let k = 0; k < count; k++) {
+    const block = md.renderer.render(tokens.slice(starts[k], starts[k + 1]), md.options, env);
+    if (k >= from) blocks.push(block);
+  }
+  return { count, blocks };
+}
