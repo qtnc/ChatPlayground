@@ -38,9 +38,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   attachments; added on 2026-11-28 at the user's request). Step 20's
   real image request done (free Nvidia vision model). Step 16 skipped.
 - **Step 21 done** (generated files, code block improvements, syntax
-  highlighting; 2026-11-29). **Next: step 22** (server-side
-  streaming and audio output, added 2026-11-30; questions answered),
-  then 23 (progressive display in the browser), 24 (generated titles),
+  highlighting; 2026-11-29).
+- **Step 22 done** (server-side streaming and audio output,
+  2026-11-30). **Next: step 23** (progressive display in the browser,
+  to detail with the user first), then 24 (generated titles),
   25 (tool loop and workspace file tools) and 26 (workspace pages, to
   detail first). A real image generation request is still to do, with
   the user's agreement (paid models only).
@@ -908,6 +909,16 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   outside a live region); only complete paragraphs / lists / tables
   shown while streaming. Free real requests on OpenRouter / Groq
   allowed for steps 22–23.
+- 2026-11-30 — Step 22 done: `server/stream.js` (SSE parser, delta
+  reassembly), streamed `llm.complete()` (inactivity / total timeouts,
+  error event, interrupted stream, plain JSON fallback, `partial` on
+  errors and stops), config `stream`, `streamUsage`,
+  `maxRequestSeconds`, `keepPartialAnswer`, `audioVoice`,
+  `audioFormat`; jobs keep the error of a stopped job; incomplete
+  answers stored / displayed / re-sent as text; `firstTokenMs` stat;
+  audio output (PCM16 -> WAV); mock streaming; capture tool `stream`
+  command; README. Next step must know: the ws `answer` message may
+  carry `incomplete` and `errorHtml` (app.js handles both).
 
 ## 0. Architecture overview
 
@@ -1624,7 +1635,7 @@ requests on OpenRouter and Groq allowed for these streaming steps (audio
 and image generation tested later with a paid model).
 
 Tasks:
-- [ ] Config (`DEFAULTS`, validation, `config.example.json`, README):
+- [x] Config (`DEFAULTS`, validation, `config.example.json`, README):
       `stream` (default `true`; `false` keeps today's non-streaming
       path, for a provider that misbehaves), `streamUsage` (default
       `true`: sends `stream_options: {include_usage: true}`, needed by
@@ -1637,7 +1648,7 @@ Tasks:
       timeouts give the same `timeout` error as today, the message names
       which one. `stream` / `stream_options` from `extraBody` are
       overridden.
-- [ ] SSE reader in `llm.js` (no dependency): native `fetch` body read
+- [x] SSE reader in `llm.js` (no dependency): native `fetch` body read
       as a stream, `TextDecoder` in streaming mode (a UTF-8 character
       may be split between chunks), lines split on LF / CRLF, `data:`
       lines joined per event, comment lines (`: OPENROUTER PROCESSING`)
@@ -1645,7 +1656,7 @@ Tasks:
       JSON in one event = `invalid_response` error. The stop button
       aborts the read as today (closing the connection also stops the
       generation and its billing at most providers).
-- [ ] Message reassembly (`server/stream.js`, pure functions, tested):
+- [x] Message reassembly (`server/stream.js`, pure functions, tested):
       the chunks' `choices[0].delta` are merged into one message of the
       same shape as a non-streamed `choices[0].message`, so storage,
       re-sending (`raw` mode), display, totals and generated files work
@@ -1662,19 +1673,22 @@ Tasks:
       `model`, `provider` from the first chunk carrying them,
       `finish_reason` from the last, `usage` from the chunk carrying it
       (usually the last, with empty `choices`).
-- [ ] Errors while streaming: HTTP error before the stream = unchanged
+- [x] Errors while streaming: HTTP error before the stream = unchanged
       handling (JSON body); an SSE event with `error` (OpenRouter sends
       it after an HTTP 200, with `finish_reason: "error"`) = `provider`
       error; connection closed without `[DONE]` nor `finish_reason` =
-      `network` error ("answer interrupted").
-- [ ] Verification against real answers: capture with
+      `network` error ("answer interrupted"). A server answering plain
+      JSON despite `stream: true` is accepted.
+- [x] Verification against real answers: capture with
       `tools/capture-fixtures.js` (new `stream` command) one streamed
       answer with reasoning from OpenRouter's free model and one from
       Groq (2 short requests, with the user's agreement), stored as
       `mock/fixtures/*-stream.real.txt` (raw SSE text); a test replays
       them and compares the reassembled message with the non-streamed
       fixtures of the same models (same fields, same types).
-- [ ] Audio output (moved here from "Later"): `audio` in the model's
+      Deviation: saved as `mock/fixtures/*chat-stream-success.real.json`
+      (request + raw SSE text in `sse`), not `.txt`.
+- [x] Audio output (moved here from "Later"): `audio` in the model's
       output modalities → `modalities: ["text", "audio"]` and `audio:
       {voice, format: "pcm16"}` (config `audioVoice`, default `alloy`;
       `audioFormat` default `pcm16`), only when streaming is on. PCM16
@@ -1682,7 +1696,7 @@ Tasks:
       header (`server/generated.js`, `pcm16ToWav()`), stored and
       displayed like today's generated audio (`<audio controls>` +
       transcript). Re-sent as its transcript (unchanged rule).
-- [ ] Mock: `stream: true` supported (instead of the 400 error): the
+- [x] Mock: `stream: true` supported (instead of the 400 error): the
       same answers sent as SSE chunks (content split in small pieces,
       reasoning first, usage in a last chunk with empty `choices` when
       `stream_options.include_usage`), keep-alive comments every
@@ -1692,7 +1706,7 @@ Tasks:
       content), `#cut` (connection closed without `[DONE]`); `#audio`
       streamed as PCM16 chunks; `#tool-*` (step 25) will stream
       `tool_calls` deltas.
-- [ ] Partial answer on stop / error / timeout (user decision): config
+- [x] Partial answer on stop / error / timeout (user decision): config
       `keepPartialAnswer` (default `false` = today's rule: the user
       message is removed, its text and files go back near the prompt).
       `true`: when some content (or reasoning) already arrived, the user
@@ -1703,17 +1717,17 @@ Tasks:
       Re-sent next turn as `{role, content}` only (an unfinished
       `reasoning_details` signature or `tool_calls` could be refused).
       Nothing arrived yet = today's rule in both modes.
-- [ ] Stats (user decision): duration unchanged (whole request); new
+- [x] Stats (user decision): duration unchanged (whole request); new
       `firstTokenMs` = time until the first delta with content,
       reasoning, audio or tool calls (keep-alive comments and role-only
       deltas do not count); shown as "Time to first token" in the
       message details stats list (only when known, i.e. streamed).
-- [ ] Tests: SSE parsing (split lines, split UTF-8 characters, CRLF,
+- [x] Tests: SSE parsing (split lines, split UTF-8 characters, CRLF,
       comments, `[DONE]`), reassembly rules (each field kind),
       inactivity and total timeouts, stop mid-stream, error event,
       interrupted stream, `stream: false` path unchanged, audio WAV
       header, replay of the real fixtures.
-- [ ] CLAUDE.md decision "No streaming" updated; README (options,
+- [x] CLAUDE.md decision "No streaming" updated; README (options,
       audio).
 
 **Done when**: with the mock and `stream: true`, answers (content,
@@ -1725,6 +1739,18 @@ stop mid-stream works; `#streamerror` and `#cut` give clean errors;
 first token is shown; the real fixtures replay to the same message
 shape; tests pass. Short real requests on OpenRouter and Groq (free,
 allowed by the user). Real audio later with a paid model.
+
+Result (2026-11-30): done. Real streams captured (OpenRouter free model
+routed to Nvidia, Groq gpt-oss-120b): OpenRouter sends one keep-alive
+comment and usage in the last chunk; Groq adds `channel: "analysis"`
+to reasoning deltas (dropped) and usage in an extra chunk with empty
+`choices`; both replay to the non-streamed message shape. Mock streams
+(`--keepalive`, `--chunk-delay`; `#stall`, `#streamerror`, `#cut`,
+PCM16 `#audio`). New `test/stream.test.js`; 185 tests pass. Checked
+in the browser pane (mock): streamed answer with reasoning and files,
+time to first token in the details, stop mid-stream. One real streamed
+request each on OpenRouter and Groq through the app client. Not done:
+real audio (paid models, later).
 
 ### Step 23 — Progressive display in the browser
 

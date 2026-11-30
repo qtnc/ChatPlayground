@@ -13,7 +13,7 @@ let server;
 let base;
 
 before(async () => {
-  server = createMockServer({ delay: 5, slow: 300, log: () => {} });
+  server = createMockServer({ delay: 5, slow: 300, keepAlive: 100, log: () => {} });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${server.address().port}/v1/`;
 });
@@ -108,8 +108,48 @@ test('slow answer uses the slow delay', async () => {
 test('invalid requests', async () => {
   assert.equal((await chat({ messages: [{ role: 'user', content: 'x' }] })).status, 400);
   assert.equal((await chat({ model: 'm', messages: [] })).status, 400);
-  assert.equal((await chat(ask('x', { stream: true }))).status, 400);
   assert.equal((await fetch(`${base}nothing`)).status, 404);
+});
+
+/** Data events of an SSE text (comments counted apart). */
+function sseEvents(text) {
+  const blocks = text.split('\n\n').filter(Boolean);
+  return {
+    comments: blocks.filter((b) => b.startsWith(':')).length,
+    data: blocks.filter((b) => b.startsWith('data: ')).map((b) => b.slice(6)),
+  };
+}
+
+test('streaming: same keys as the real captured stream, keep-alive, usage styles', async () => {
+  const real = JSON.parse(fs.readFileSync(new URL('../mock/fixtures/chat-stream-success.real.json', import.meta.url), 'utf8'));
+  const realChunk = JSON.parse(sseEvents(real.sse).data[0]);
+  const res = await chat(ask('hello #reasoning #slow', { stream: true }));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+  const { comments, data } = sseEvents(await res.text());
+  assert.ok(comments >= 1, 'keep-alive comments while waiting');
+  assert.equal(data.at(-1), '[DONE]');
+  const chunks = data.slice(0, -1).map((d) => JSON.parse(d));
+  for (const key of ['id', 'object', 'created', 'model', 'provider', 'choices']) assert.ok(key in chunks[0], key);
+  assert.deepEqual(Object.keys(chunks[0].choices[0].delta).sort(), Object.keys(realChunk.choices[0].delta).sort());
+  assert.ok(chunks.at(-1).usage, 'OpenRouter style: usage in the last chunk');
+  // OpenAI / Groq style: an extra chunk without choices.
+  const groq = sseEvents(await (await chat(ask('hi', { stream: true, stream_options: { include_usage: true } }))).text()).data;
+  const last = JSON.parse(groq.at(-2));
+  assert.deepEqual(last.choices, []);
+  assert.ok(last.usage);
+});
+
+test('streaming: error event, cut, HTTP errors not streamed', async () => {
+  const error = sseEvents(await (await chat(ask('x #streamerror', { stream: true }))).text()).data;
+  assert.ok(JSON.parse(error.at(-1)).error);
+  assert.ok(!error.includes('[DONE]'));
+  const cut = sseEvents(await (await chat(ask('x #cut', { stream: true }))).text()).data;
+  assert.ok(!cut.includes('[DONE]'));
+  assert.equal(JSON.parse(cut.at(-1)).choices[0].finish_reason, null);
+  assert.equal((await chat(ask('x #error429', { stream: true }))).status, 429);
+  const e200 = sseEvents(await (await chat(ask('x #error200', { stream: true }))).text()).data;
+  assert.ok(JSON.parse(e200[0]).error);
 });
 
 test('strict mode rejects non-standard properties like Groq', async () => {

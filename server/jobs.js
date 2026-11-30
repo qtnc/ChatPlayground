@@ -6,6 +6,7 @@
 // Events:
 //   'start' {conversationId}
 //   'end'   {conversationId, status: 'done' | 'error' | 'stopped', result?, error?}
+//           (a stopped job has `error` when its task threw)
 
 import { EventEmitter } from 'node:events';
 
@@ -51,8 +52,9 @@ export class JobManager extends EventEmitter {
           ? { conversationId, status: 'stopped' }
           : { conversationId, status: 'done', result };
       } catch (error) {
+        // A stopped job keeps its error: it may hold a partial answer.
         end = controller.signal.aborted
-          ? { conversationId, status: 'stopped' }
+          ? { conversationId, status: 'stopped', error }
           : { conversationId, status: 'error', error };
       }
       this.jobs.delete(conversationId);

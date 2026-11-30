@@ -19,7 +19,20 @@ export const DEFAULTS = Object.freeze({
   messagesPerPage: 20,
   conversationsPerPage: 25,
   modelsRefreshHours: 24,
+  // Streaming upstream (the browser still gets one complete answer):
+  // requestTimeoutSeconds = inactivity timeout when streaming, whole
+  // request otherwise; maxRequestSeconds = total cap when streaming (0 =
+  // none); streamUsage sends stream_options.include_usage.
   requestTimeoutSeconds: 300,
+  stream: true,
+  streamUsage: true,
+  maxRequestSeconds: 3600,
+  // Stop / error after part of a streamed answer: keep it, marked
+  // incomplete (true), or drop it and put the message back (false).
+  keepPartialAnswer: false,
+  // Audio output (models with "audio" output, streaming only).
+  audioVoice: 'alloy',
+  audioFormat: 'pcm16',
   dataDir: 'data',
   showReasoning: true,
   focusOnAnswer: 'auto',
@@ -53,6 +66,9 @@ const ASSISTANT_MESSAGE_MODES = ['raw', 'standard'];
 const MAX_TOKENS_FIELDS = ['max_tokens', 'max_completion_tokens'];
 
 const FOCUS_MODES = ['always', 'auto', 'never'];
+// Audio output formats: pcm16 is wrapped in a WAV header (OpenRouter's only
+// streamed format); the others are stored as returned.
+const AUDIO_FORMATS = ['pcm16', 'wav', 'mp3', 'flac', 'opus', 'aac'];
 
 export class ConfigError extends Error {
   constructor(message) {
@@ -103,6 +119,16 @@ function validate(cfg) {
     throw new ConfigError('"modelsRefreshHours" must be a positive number.');
   }
   checkPositiveInt(cfg, 'requestTimeoutSeconds', 86400);
+  for (const key of ['stream', 'streamUsage', 'keepPartialAnswer']) {
+    if (typeof cfg[key] !== 'boolean') throw new ConfigError(`"${key}" must be true or false.`);
+  }
+  if (!Number.isInteger(cfg.maxRequestSeconds) || cfg.maxRequestSeconds < 0 || cfg.maxRequestSeconds > 7 * 86400) {
+    throw new ConfigError(`"maxRequestSeconds" must be an integer between 0 (no limit) and ${7 * 86400} (got ${JSON.stringify(cfg.maxRequestSeconds)}).`);
+  }
+  checkString(cfg, 'audioVoice');
+  if (!AUDIO_FORMATS.includes(cfg.audioFormat)) {
+    throw new ConfigError(`"audioFormat" must be one of: ${AUDIO_FORMATS.join(', ')}.`);
+  }
   checkString(cfg, 'dataDir');
   if (typeof cfg.showReasoning !== 'boolean') throw new ConfigError('"showReasoning" must be true or false.');
   if (!FOCUS_MODES.includes(cfg.focusOnAnswer)) {

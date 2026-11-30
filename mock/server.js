@@ -2,7 +2,7 @@
 // development without spending real quota. Fully independent from server/
 // (no shared code); the application is pointed at it through "baseUrl".
 //
-// Usage: node mock/server.js [--port 3001] [--delay 800] [--slow 15000] [--strict] [--verbose]
+// Usage: node mock/server.js [--port 3001] [--delay 800] [--slow 15000] [--keepalive 1000] [--chunk-delay 20] [--strict] [--verbose]
 //   --strict      every request is checked like #strict below
 //
 // Endpoints:
@@ -34,6 +34,18 @@
 //   #badimage     generated image of an unsupported type (SVG data URL)
 //   #audio        answer with message.audio {id, data (fixtures/sample.wav),
 //                 transcript, expires_at}, like OpenAI's non-streamed audio
+//   Streaming (request with "stream": true): status 200 at once, keep-alive
+//   comments (": OPENROUTER PROCESSING") every --keepalive ms while
+//   waiting, then the same answer as chunks every --chunk-delay ms (usage
+//   in an extra chunk when stream_options.include_usage, else in the last
+//   one, like OpenRouter), then [DONE]. HTTP errors (#error4xx/5xx) are
+//   not streamed; #error200 becomes an error event.
+//   #slow         (streamed) chunks 5 times slower too
+//   #stall        (streamed) stops sending after 3 chunks, connection open
+//   #streamerror  (streamed) error event after 3 chunks
+//   #cut          (streamed) connection closed after 3 chunks, no [DONE]
+//                 #audio streamed with audio.format "pcm16" requested sends
+//                 raw PCM16 data (a tone) in several deltas
 //   #strict       strict provider (like Groq): a top-level property outside
 //                 the standard Chat Completions set (session_id, reasoning…)
 //                 is rejected with HTTP 400, body copied from a real Groq
@@ -168,7 +180,17 @@ function isFree(model) {
   return model === 'openrouter/free' || model.endsWith(':free');
 }
 
-export function createMockServer({ delay = 800, slow = 15000, strict = false, verbose = false, log = console.log } = {}) {
+/** 0.5 s of a 440 Hz tone, PCM16 24 kHz mono (streamed audio answers). */
+function makePcmTone() {
+  const rate = 24000;
+  const samples = rate / 2;
+  const buffer = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) buffer.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate)), i * 2);
+  return buffer;
+}
+const pcmTone = makePcmTone();
+
+export function createMockServer({ delay = 800, slow = 15000, strict = false, verbose = false, log = console.log, keepAlive = 1000, chunkDelay = 20 } = {}) {
   const modelsFixture = fs.readFileSync(path.join(FIXTURES, 'models.json'));
   const samplePng = fs.readFileSync(path.join(FIXTURES, 'sample.png')).toString('base64');
   const sampleWav = fs.readFileSync(path.join(FIXTURES, 'sample.wav')).toString('base64');
@@ -267,6 +289,94 @@ ${BUTTONS_BLOCK}`;
     return response;
   }
 
+  /** Chunks (data objects) of a streamed answer built from a complete one. */
+  function toChunks(answer, body) {
+    const base = { id: answer.id, object: 'chat.completion.chunk', created: answer.created, model: answer.model, provider: answer.provider };
+    const choice = answer.choices[0];
+    const message = choice.message;
+    const chunk = (delta, extra = {}) => ({ ...base, choices: [{ index: 0, delta, finish_reason: null, native_finish_reason: null }], ...extra });
+    const pieces = (text, size) => {
+      const out = [];
+      for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
+      return out;
+    };
+    const chunks = [];
+    if (message.reasoning) {
+      for (const p of pieces(message.reasoning, Math.ceil(message.reasoning.length / 3))) {
+        chunks.push(chunk({ role: 'assistant', content: '', reasoning: p, reasoning_details: [{ type: 'reasoning.text', text: p, format: 'unknown', index: 0 }] }));
+      }
+    }
+    for (const p of pieces(message.content ?? '', 16)) chunks.push(chunk({ role: 'assistant', content: p }));
+    if (message.images) chunks.push(chunk({ role: 'assistant', content: '', images: message.images }));
+    if (message.audio) {
+      const { id, transcript, expires_at: expiresAt } = message.audio;
+      if (body.audio?.format === 'pcm16') {
+        // OpenRouter / OpenAI: raw PCM16 (24 kHz mono) in several deltas, no format field.
+        const data = pcmTone.toString('base64');
+        const parts = pieces(data, Math.ceil(data.length / 16) * 4);
+        const words = pieces(transcript, Math.ceil(transcript.length / parts.length));
+        parts.forEach((p, i) => chunks.push(chunk({ audio: { id, data: p, transcript: words[i] ?? '', expires_at: expiresAt } })));
+      } else chunks.push(chunk({ audio: message.audio }));
+    }
+    const last = { ...base, choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason, native_finish_reason: choice.finish_reason }] };
+    if (answer.usage && body.stream_options?.include_usage) {
+      // OpenAI / Groq style: usage in an extra chunk with no choices.
+      chunks.push(last, { ...base, choices: [], usage: answer.usage });
+    } else chunks.push(answer.usage ? { ...last, usage: answer.usage } : last); // OpenRouter style
+    return chunks;
+  }
+
+  /**
+   * Streamed answer (Server-Sent Events): headers at once, keep-alive
+   * comments while "thinking", then the chunks. #stall stops sending after
+   * a few chunks, #streamerror sends an error event, #cut closes the
+   * connection without [DONE].
+   */
+  function streamChat(res, body, keywords, wait) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    const send = (data) => res.write(`data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`);
+    const timers = [];
+    const keepAliveTimer = setInterval(() => res.write(': OPENROUTER PROCESSING\n\n'), keepAlive);
+    const step = keywords.has('#slow') ? chunkDelay * 5 : chunkDelay;
+    timers.push(setTimeout(() => {
+      clearInterval(keepAliveTimer);
+      if (keywords.has('#error200')) {
+        log('[mock] -> stream: error event');
+        send({ error: ERRORS[502], choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }] });
+        return res.end();
+      }
+      const answer = buildAnswer(body, keywords);
+      const chunks = toChunks(answer, body);
+      const breakAt = keywords.has('#stall') || keywords.has('#streamerror') || keywords.has('#cut') ? Math.min(3, chunks.length - 1) : Infinity;
+      let i = 0;
+      const next = () => {
+        if (i === breakAt) {
+          if (keywords.has('#stall')) return log('[mock] -> stream stalled');
+          if (keywords.has('#streamerror')) {
+            log('[mock] -> stream: error event after some content');
+            send({ id: answer.id, object: 'chat.completion.chunk', error: ERRORS[502], choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }] });
+            return res.end();
+          }
+          log('[mock] -> stream cut');
+          return res.end();
+        }
+        if (i === chunks.length) {
+          send('[DONE]');
+          log(`[mock] -> 200 streamed (${chunks.length} chunks, ${answer.usage?.completion_tokens ?? '?'} completion tokens)`);
+          return res.end();
+        }
+        send(chunks[i++]);
+        timers.push(setTimeout(next, step));
+      };
+      next();
+    }, wait));
+    res.on('close', () => {
+      clearInterval(keepAliveTimer);
+      for (const t of timers) clearTimeout(t);
+      if (!res.writableEnded) log('[mock] -> client aborted');
+    });
+  }
+
   function handleChat(req, res, raw) {
     let body;
     try {
@@ -280,10 +390,6 @@ ${BUTTONS_BLOCK}`;
     if (!Array.isArray(body.messages) || body.messages.length === 0) {
       return sendJson(res, 400, { error: { message: 'Mock: "messages" must be a non-empty array', code: 400 } });
     }
-    if (body.stream) {
-      return sendJson(res, 400, { error: { message: 'Mock: streaming is not supported', code: 400 } });
-    }
-
     const lastUser = body.messages.filter((m) => m.role === 'user').at(-1);
     const keywords = new Set((textOf(lastUser?.content).match(/#\w+/g) || []).map((k) => k.toLowerCase()));
 
@@ -310,8 +416,10 @@ ${BUTTONS_BLOCK}`;
     }
 
     const wait = keywords.has('#slow') ? slow : delay;
+    const errorKey = [...keywords].find((k) => /^#error\d{3}$/.test(k));
+    // HTTP errors come before any stream; everything else is streamed when asked.
+    if (body.stream && (!errorKey || errorKey === '#error200')) return streamChat(res, body, keywords, wait);
     const timer = setTimeout(() => {
-      const errorKey = [...keywords].find((k) => /^#error\d{3}$/.test(k));
       if (errorKey === '#error200') {
         log('[mock] -> 200 with error body');
         return sendJson(res, 200, { error: ERRORS[502] });
@@ -357,11 +465,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       port: { type: 'string', default: process.env.MOCK_PORT || '3001' },
       delay: { type: 'string', default: '800' },
       slow: { type: 'string', default: '15000' },
+      keepalive: { type: 'string', default: '1000' },
+      'chunk-delay': { type: 'string', default: '20' },
       strict: { type: 'boolean', default: false },
       verbose: { type: 'boolean', default: false },
     },
   });
-  const server = createMockServer({ delay: Number(values.delay), slow: Number(values.slow), strict: values.strict, verbose: values.verbose });
+  const server = createMockServer({ delay: Number(values.delay), slow: Number(values.slow), keepAlive: Number(values.keepalive), chunkDelay: Number(values['chunk-delay']), strict: values.strict, verbose: values.verbose });
   server.on('error', (err) => {
     console.error(err.code === 'EADDRINUSE' ? `Mock: port ${values.port} already in use.` : `Mock error: ${err.message}`);
     process.exit(1);

@@ -86,8 +86,8 @@ accessibility checks". Run them only when the user asks.
 - Mock = standalone stub server in `mock/`, no mock code inside `server/`;
   the app is pointed at it through `baseUrl`.
 - No streaming to the browser: one complete answer per message.
-  Upstream streaming (server side only) planned in step 22 (user
-  request 2026-11-30); progressive display in the browser is step 23
+  Upstream streaming done in step 22 (config `stream`, default true;
+  `false` = plain JSON path kept); progressive display in the browser is step 23
   (`streamToBrowser`, default off; only complete blocks shown, no
   `aria-busy`: useless outside a live region). ARIA live region
   only for short status announcements, never for message content.
@@ -281,7 +281,22 @@ accessibility checks". Run them only when the user asks.
   `resendGeneratedFiles` (raw mode only); audio re-sent as its
   transcript. Displayed after the content: list with download links,
   images (alt "Generated image N"), `<audio controls>` + transcript.
-  OpenRouter audio output needs streaming: not supported.
+  Audio output (step 22): `modalities: ["text", "audio"]` + `audio:
+  {voice, format}` only when streaming; PCM16 wrapped in WAV
+  (`pcm16ToWav`).
+- Streaming (step 22, `server/stream.js`): `SseParser` +
+  `StreamAccumulator` rebuild a message of the same shape as a
+  non-streamed `choices[0].message` (strings concatenated,
+  `tool_calls` / `reasoning_details` merged by `index`, `audio` data
+  and transcript concatenated, stream-only fields such as Groq's
+  `channel` dropped). `requestTimeoutSeconds` = inactivity timeout
+  when streaming, `maxRequestSeconds` = total cap. An error event or a
+  stream ending without `[DONE]` / finish reason is an error. Errors
+  and stops carry `LlmError.partial` (never sent to the client);
+  `keepPartialAnswer` (default false = today's rule) stores it as an
+  answer with `incomplete: "stopped" | "error"` (notice before the
+  content; re-sent as `{role, content}` only). `firstTokenMs` stored
+  and shown as "Time to first token".
 - Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
   `maxMessageLength`, `maxTitleLength` (characters),
   `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`

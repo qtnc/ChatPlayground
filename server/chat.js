@@ -18,13 +18,14 @@ import { DEFAULTS } from './config.js';
 
 /**
  * Output modalities to ask for: only for a model listing image output
- * (OpenRouter: modalities ["image", "text"]). Audio output is not asked
- * for: OpenRouter requires streaming for it.
+ * (OpenRouter: modalities ["image", "text"]) or audio output (["text",
+ * "audio"]; only when streaming: OpenRouter returns audio only then).
  */
-export function requestModalities(model) {
+export function requestModalities(model, { audio = false } = {}) {
   const out = Array.isArray(model?.outputModalities) ? model.outputModalities : [];
-  if (!out.includes('image')) return null;
-  return out.includes('text') ? ['image', 'text'] : ['image'];
+  if (out.includes('image')) return out.includes('text') ? ['image', 'text'] : ['image'];
+  if (audio && out.includes('audio')) return out.includes('text') ? ['text', 'audio'] : ['audio'];
+  return null;
 }
 
 
@@ -108,6 +109,8 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   const maxAttachmentsTotalSize = config.maxAttachmentsTotalSize ?? DEFAULTS.maxAttachmentsTotalSize;
   const maxMessageLength = config.maxMessageLength ?? DEFAULTS.maxMessageLength;
   const maxTitleLength = config.maxTitleLength ?? DEFAULTS.maxTitleLength;
+  const streaming = config.stream ?? DEFAULTS.stream;
+  const keepPartialAnswer = config.keepPartialAnswer ?? DEFAULTS.keepPartialAnswer;
 
   /** Contents of every attachment of the messages: id -> Buffer (missing: absent). */
   async function loadFiles(conversationId, messages) {
@@ -208,7 +211,8 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         sessionId: conversation.id,
         // Cost computed from the model prices when the answer has no usage.cost.
         pricing: tokenPricing(model),
-        modalities: requestModalities(model),
+        modalities: requestModalities(model, { audio: streaming }),
+        audio: { voice: config.audioVoice ?? DEFAULTS.audioVoice, format: config.audioFormat ?? DEFAULTS.audioFormat },
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
       const done = jobs.start(id, async (signal) => llm.complete({ ...request, files: await loadFiles(id, conversation.messages) }, signal))
@@ -258,46 +262,75 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     return { raw, generated, dropped: dropped.length + failed };
   }
 
+  /**
+   * Store an answer (complete, or partial with `incomplete`) and notify the
+   * subscribers (`answer`; a partial answer after an error also carries
+   * the error block in `errorHtml`).
+   * @param {object} r result of llm.complete() (or LlmError.partial)
+   * @param {object} [options] {incomplete: 'stopped' | 'error', error: error JSON}
+   */
+  async function storeAnswer(id, conversation, r, systemPromptName, { incomplete = null, error = null } = {}) {
+    const { raw, generated, dropped } = await storeGenerated(id, r.message);
+    const answer = {
+      role: 'assistant',
+      date: new Date().toISOString(),
+      raw,
+      model: r.model,
+      provider: r.provider,
+      systemPromptName,
+      usage: r.usage,
+      cost: r.cost,
+      finishReason: r.finishReason,
+      durationMs: r.durationMs,
+    };
+    if (typeof r.firstTokenMs === 'number') answer.firstTokenMs = r.firstTokenMs;
+    if (incomplete) answer.incomplete = incomplete;
+    if (generated.length) answer.generated = generated;
+    if (dropped) answer.droppedFiles = dropped;
+    conversation.messages.push(answer);
+    conversation.updatedAt = answer.date;
+    try {
+      await storage.saveConversation(conversation);
+    } catch (err) {
+      console.error(`Chat: cannot store the answer of ${id}:`, err);
+      notify(id, (ctx) => ({
+        type: 'error', conversationId: id, removedIndex: null, text: null,
+        html: String(renderError(ctx, { kind: 'internal', message: err.message })),
+      }));
+      return;
+    }
+    const answerIndex = conversation.messages.length - 1;
+    notify(id, (ctx) => ({
+      type: 'answer', conversationId: id, index: answerIndex,
+      messageCount: conversation.messages.length,
+      html: String(renderMessageAt(ctx, conversation.messages, answerIndex, { ...display, conversationId: id })),
+      ...(incomplete ? { incomplete } : {}),
+      ...(error ? { errorHtml: String(renderError(ctx, error)) } : {}),
+    }));
+  }
+
   async function finish(id, { index, userMessage, systemPromptName }, end) {
     const conversation = await storage.getConversation(id);
     if (!conversation) return; // deleted meanwhile
     const text = userMessage.content;
 
     if (end.status === 'done') {
-      const r = end.result;
-      const { raw, generated, dropped } = await storeGenerated(id, r.message);
-      const answer = {
-        role: 'assistant',
-        date: new Date().toISOString(),
-        raw,
-        model: r.model,
-        provider: r.provider,
-        systemPromptName,
-        usage: r.usage,
-        cost: r.cost,
-        finishReason: r.finishReason,
-        durationMs: r.durationMs,
-      };
-      if (generated.length) answer.generated = generated;
-      if (dropped) answer.droppedFiles = dropped;
-      conversation.messages.push(answer);
-      conversation.updatedAt = answer.date;
-      try {
-        await storage.saveConversation(conversation);
-      } catch (err) {
-        console.error(`Chat: cannot store the answer of ${id}:`, err);
-        notify(id, (ctx) => ({
-          type: 'error', conversationId: id, removedIndex: null, text: null,
-          html: String(renderError(ctx, { kind: 'internal', message: err.message })),
-        }));
-        return;
-      }
-      const answerIndex = conversation.messages.length - 1;
-      notify(id, (ctx) => ({
-        type: 'answer', conversationId: id, index: answerIndex,
-        messageCount: conversation.messages.length,
-        html: String(renderMessageAt(ctx, conversation.messages, answerIndex, { ...display, conversationId: id })),
-      }));
+      await storeAnswer(id, conversation, end.result, systemPromptName);
+      return;
+    }
+
+    const error = end.error instanceof LlmError
+      ? end.error.toJSON()
+      : { kind: 'internal', message: end.error?.message ?? String(end.error) };
+    if (end.status === 'error' && !(end.error instanceof LlmError)) console.error(`Chat: request of ${id} failed:`, end.error);
+
+    // Streamed answer stopped or failed after some output: kept, marked
+    // incomplete, when the option is on and the question is still last.
+    const partial = keepPartialAnswer && end.error instanceof LlmError ? end.error.partial : null;
+    const last = conversation.messages[index];
+    if (partial && last?.role === 'user' && last.date === userMessage.date && index === conversation.messages.length - 1) {
+      const incomplete = end.status === 'stopped' ? 'stopped' : 'error';
+      await storeAnswer(id, conversation, partial, systemPromptName, { incomplete, error: incomplete === 'error' ? error : null });
       return;
     }
 
@@ -310,10 +343,6 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       }));
       return;
     }
-    const error = end.error instanceof LlmError
-      ? end.error.toJSON()
-      : { kind: 'internal', message: end.error?.message ?? String(end.error) };
-    if (!(end.error instanceof LlmError)) console.error(`Chat: request of ${id} failed:`, end.error);
     notify(id, (ctx) => ({
       type: 'error', conversationId: id, removedIndex, text, attachments: attachmentsOf(ctx), messageCount: conversation.messages.length,
       html: String(renderError(ctx, error)),

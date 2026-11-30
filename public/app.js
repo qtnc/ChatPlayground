@@ -813,9 +813,17 @@
       setMessageCount(Math.max(messageCount, msg.messageCount));
       setWaiting(false);
       const target = insertMessage(msg.index, msg.html);
-      announce(t('answerReceived'));
-      focusAnswer(target);
       refreshTotals();
+      if (msg.errorHtml) {
+        // Partial answer kept after an error: the error is shown after it.
+        removeErrors();
+        messagesEl.insertAdjacentHTML('beforeend', msg.errorHtml);
+        announce(t('partialFailed'));
+        focusAnswer(messagesEl.querySelector('.message-error:last-child h2'));
+        return;
+      }
+      announce(t(msg.incomplete === 'stopped' ? 'partialStopped' : 'answerReceived'));
+      focusAnswer(target);
     });
 
     // Model or parameters changed (this tab or another one).

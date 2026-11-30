@@ -8,6 +8,9 @@
 //       ONE chat completion (uses quota!) continuing the conversation of the
 //       last saved chat success: its assistant message is re-sent as the app
 //       would send it (assistantMessages option), then a second user message.
+//   node tools/capture-fixtures.js [options] stream [model]
+//       ONE streamed chat completion (uses quota!), same prompt as "chat":
+//       the raw SSE text is saved (chat-stream.real.json, field "sse").
 //
 // Options:
 //   --config <file>   configuration file (default: config.json)
@@ -110,11 +113,34 @@ async function captureFollowup(model) {
   await post(request, 'followup');
 }
 
+async function captureStream(model) {
+  const request = buildRequestBody({
+    model,
+    messages: [userMsg('Reply in Markdown: a level-1 heading "Test", then a list of two fruits. Nothing else.')],
+    systemPrompt: 'You are a concise assistant.',
+    settings: { maxTokens: 1000 },
+    sessionId: randomUUID(),
+    extraBody: config.extraBody,
+    compat: compat(),
+    stream: true,
+    streamUsage: config.streamUsage ?? true,
+  });
+  const started = Date.now();
+  const res = await fetch(new URL('chat/completions', config.baseUrl), {
+    method: 'POST', headers: { ...headers(), Accept: 'text/event-stream' }, body: JSON.stringify(request),
+  });
+  const sse = await res.text();
+  console.log(`HTTP ${res.status} in ${Date.now() - started} ms, ${sse.length} characters, content-type ${res.headers.get('content-type')}`);
+  const rateLimit = Object.fromEntries([...res.headers].filter(([k]) => k.startsWith('x-ratelimit') || k === 'retry-after'));
+  save(`chat-stream-${res.ok ? 'success' : 'error'}.real.json`, { request, status: res.status, rateLimit, sse });
+}
+
 const [cmd, arg] = positionals;
 if (cmd === 'models') await captureModels();
 else if (cmd === 'chat') await captureChat(arg || config.defaultModel);
 else if (cmd === 'followup') await captureFollowup(arg || config.defaultModel);
+else if (cmd === 'stream') await captureStream(arg || config.defaultModel);
 else {
-  console.error('Usage: node tools/capture-fixtures.js [--config file] [--prefix name] models | chat [model] | followup [model]');
+  console.error('Usage: node tools/capture-fixtures.js [--config file] [--prefix name] models | chat [model] | followup [model] | stream [model]');
   process.exit(1);
 }

@@ -1,19 +1,25 @@
 // Chat Completions client for OpenAI-compatible endpoints (OpenRouter first).
-// No streaming. The API key comes from getApiKey() and never appears in
-// errors, logs or results.
+// Streamed upstream by default (config `stream`, see stream.js); the caller
+// always gets one complete answer. The API key comes from getApiKey() and
+// never appears in errors, logs or results.
 
 import { userContentParts } from './attachments.js';
 import { upstreamAssistant } from './generated.js';
+import { SseParser, StreamAccumulator } from './stream.js';
+import { DEFAULTS } from './config.js';
 
 /** Error kinds: http | provider | network | timeout | aborted | invalid_response */
 export class LlmError extends Error {
-  constructor(kind, message, { status = null, details = null, durationMs = null } = {}) {
+  constructor(kind, message, { status = null, details = null, durationMs = null, partial = null } = {}) {
     super(message);
     this.name = 'LlmError';
     this.kind = kind;
     this.status = status; // HTTP status when known
     this.details = details; // parsed provider error body, or a text excerpt
     this.durationMs = durationMs;
+    // Streaming: what arrived before the error or the stop (same shape as a
+    // result), when some output arrived; never sent to the client.
+    this.partial = partial;
   }
 
   toJSON() {
@@ -51,6 +57,12 @@ export function toUpstreamMessages(messages, systemPrompt, { assistantMessages =
   const out = [];
   if (typeof systemPrompt === 'string' && systemPrompt.trim()) out.push({ role: 'system', content: systemPrompt });
   for (const m of messages) {
+    if (m.raw && m.incomplete) {
+      // Partial answer (stop / error while streaming): its unfinished
+      // reasoning signature or tool calls could be refused.
+      out.push({ role: 'assistant', content: typeof m.raw.content === 'string' ? m.raw.content : '' });
+      continue;
+    }
     if (!m.raw && Array.isArray(m.attachments) && m.attachments.length) {
       out.push({ role: m.role, content: userContentParts(m.content, m.attachments, files) });
     } else if (!m.raw) out.push({ role: m.role, content: m.content });
@@ -71,11 +83,21 @@ export function toUpstreamMessages(messages, systemPrompt, { assistantMessages =
  * files: Map attachment id -> Buffer (attachments and generated files).
  * modalities: output modalities to ask for (e.g. ["image", "text"]), only
  * for models that list them; null = not sent.
+ * audio: {voice, format} sent with an "audio" output modality.
+ * stream: true sends `stream: true` (and, with streamUsage, `stream_options:
+ * {include_usage: true}`); false removes them, even from extraBody.
  */
-export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {}, files = null, modalities = null }) {
+export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {}, files = null, modalities = null, audio = null, stream = false, streamUsage = true }) {
   const { sessionIdField = 'session_id', assistantMessages = 'raw', maxTokensField = 'max_tokens', resendGeneratedFiles = true } = compat;
   const body = { ...structuredClone(extraBody), model, messages: toUpstreamMessages(messages, systemPrompt, { assistantMessages, files, resendGeneratedFiles }) };
+  delete body.stream;
+  delete body.stream_options;
+  if (stream) {
+    body.stream = true;
+    if (streamUsage) body.stream_options = { include_usage: true };
+  }
   if (Array.isArray(modalities) && modalities.length) body.modalities = [...modalities];
+  if (audio && body.modalities?.includes('audio')) body.audio = { ...audio };
   if (typeof settings.temperature === 'number') body.temperature = settings.temperature;
   if (Number.isInteger(settings.maxTokens) && settings.maxTokens > 0) body[maxTokensField] = settings.maxTokens;
   if (typeof settings.reasoningEffort === 'string' && settings.reasoningEffort) {
@@ -145,9 +167,14 @@ function providerMessage(body) {
  * @param {() => string|null} options.getApiKey
  * @param {typeof fetch} [options.fetchImpl]
  * @param {number} [options.timeoutMs] default: config.requestTimeoutSeconds
+ *   (whole request when not streaming, inactivity when streaming)
+ * @param {number} [options.maxRequestMs] default: config.maxRequestSeconds
+ *   (streaming only; 0 = no cap)
  */
-export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutMs }) {
-  const timeout = timeoutMs ?? config.requestTimeoutSeconds * 1000;
+export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutMs, maxRequestMs }) {
+  const timeout = timeoutMs ?? (config.requestTimeoutSeconds ?? DEFAULTS.requestTimeoutSeconds) * 1000;
+  const maxMs = maxRequestMs ?? (config.maxRequestSeconds ?? DEFAULTS.maxRequestSeconds) * 1000;
+  const stream = config.stream ?? DEFAULTS.stream;
   const endpoint = new URL('chat/completions', config.baseUrl);
 
   function headers() {
@@ -158,11 +185,14 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
   }
 
   /**
-   * One non-streaming chat completion.
-   * @param {object} request {model, messages (stored format), systemPrompt, settings, sessionId, pricing?, files?}
+   * One chat completion (streamed upstream when `stream` is on).
+   * @param {object} request {model, messages (stored format), systemPrompt,
+   *   settings, sessionId, pricing?, files?, modalities?, audio?}
    * @param {AbortSignal} [signal] aborts the request (stop button)
-   * @returns {Promise<{id, model, provider, message, finishReason, usage, cost, durationMs}>}
-   * @throws {LlmError}
+   * @returns {Promise<{id, model, provider, message, finishReason, usage, cost, durationMs, firstTokenMs}>}
+   *   firstTokenMs: time until the first output (streamed only, else null)
+   * @throws {LlmError} with `partial` (a result) when streamed output had
+   *   already arrived
    */
   async function complete(request, signal) {
     const body = buildRequestBody({
@@ -172,36 +202,36 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
         sessionIdField: config.sessionIdField, assistantMessages: config.assistantMessages,
         maxTokensField: config.maxTokensField, resendGeneratedFiles: config.resendGeneratedFiles,
       },
+      stream,
+      streamUsage: config.streamUsage ?? DEFAULTS.streamUsage,
     });
-    const timeoutSignal = AbortSignal.timeout(timeout);
-    const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-    const started = Date.now();
-    const elapsed = () => Date.now() - started;
+    return stream ? completeStreamed(body, request, signal) : completeJson(body, request, signal);
+  }
 
-    let res;
-    let text;
+  function networkError(err, elapsed) {
+    const cause = err.cause?.code || err.cause?.message || err.message;
+    return new LlmError('network', `Network error: ${cause}`, { durationMs: elapsed() });
+  }
+
+  /** Error from a non-OK response. */
+  function httpError(res, text, elapsed) {
+    let json = null;
     try {
-      res = await fetchImpl(endpoint, { method: 'POST', headers: headers(), body: JSON.stringify(body), signal: combined });
-      text = await res.text();
-    } catch (err) {
-      if (signal?.aborted) throw new LlmError('aborted', 'Request stopped', { durationMs: elapsed() });
-      if (timeoutSignal.aborted) {
-        throw new LlmError('timeout', `No answer after ${Math.round(timeout / 1000)} s`, { durationMs: elapsed() });
-      }
-      const cause = err.cause?.code || err.cause?.message || err.message;
-      throw new LlmError('network', `Network error: ${cause}`, { durationMs: elapsed() });
+      json = JSON.parse(text);
+    } catch {
+      // not JSON
     }
+    const message = providerMessage(json) ?? `HTTP ${res.status} ${res.statusText}`.trim();
+    return new LlmError('http', message, { status: res.status, details: json ?? excerpt(text), durationMs: elapsed() });
+  }
 
+  /** Result of a complete (non-streamed) JSON response body. */
+  function jsonResult(res, text, request, elapsed) {
     let json = null;
     try {
       json = JSON.parse(text);
     } catch {
       // handled below
-    }
-
-    if (!res.ok) {
-      const message = providerMessage(json) ?? `HTTP ${res.status} ${res.statusText}`.trim();
-      throw new LlmError('http', message, { status: res.status, details: json ?? excerpt(text), durationMs: elapsed() });
     }
     if (json === null) {
       throw new LlmError('invalid_response', 'The response is not valid JSON', { status: res.status, details: excerpt(text), durationMs: elapsed() });
@@ -214,7 +244,6 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
     if (!choice?.message || typeof choice.message !== 'object') {
       throw new LlmError('invalid_response', 'The response contains no message', { status: res.status, details: json, durationMs: elapsed() });
     }
-
     return {
       id: json.id ?? null,
       model: json.model ?? request.model,
@@ -224,7 +253,148 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
       usage: json.usage ?? null,
       cost: computeCost(json.usage, request.pricing),
       durationMs: elapsed(),
+      firstTokenMs: null,
     };
+  }
+
+  /** Non-streamed request: `requestTimeoutSeconds` limits the whole request. */
+  async function completeJson(body, request, signal) {
+    const timeoutSignal = AbortSignal.timeout(timeout);
+    const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    const started = Date.now();
+    const elapsed = () => Date.now() - started;
+    let res;
+    let text;
+    try {
+      res = await fetchImpl(endpoint, { method: 'POST', headers: headers(), body: JSON.stringify(body), signal: combined });
+      text = await res.text();
+    } catch (err) {
+      if (signal?.aborted) throw new LlmError('aborted', 'Request stopped', { durationMs: elapsed() });
+      if (timeoutSignal.aborted) {
+        throw new LlmError('timeout', `No answer after ${Math.round(timeout / 1000)} s`, { durationMs: elapsed() });
+      }
+      throw networkError(err, elapsed);
+    }
+    if (!res.ok) throw httpError(res, text, elapsed);
+    return jsonResult(res, text, request, elapsed);
+  }
+
+  /**
+   * Streamed request. `requestTimeoutSeconds` is an inactivity timeout (no
+   * data, keep-alive comments included, for that long, the first byte
+   * too); `maxRequestSeconds` caps the whole request (0 = no cap).
+   */
+  async function completeStreamed(body, request, signal) {
+    const started = Date.now();
+    const elapsed = () => Date.now() - started;
+    const timer = new AbortController();
+    let timedOut = null; // 'idle' | 'total'
+    const fire = (kind) => () => {
+      timedOut = kind;
+      timer.abort();
+    };
+    let idle = setTimeout(fire('idle'), timeout);
+    const total = maxMs > 0 ? setTimeout(fire('total'), maxMs) : null;
+    const touch = () => {
+      clearTimeout(idle);
+      idle = setTimeout(fire('idle'), timeout);
+    };
+    const combined = signal ? AbortSignal.any([signal, timer.signal]) : timer.signal;
+    const acc = new StreamAccumulator();
+    let res = null;
+
+    const result = () => {
+      const r = acc.result();
+      // Audio deltas carry no format: it is the one asked for (pcm16).
+      if (r.message.audio && !r.message.audio.format && body.audio?.format) r.message.audio.format = body.audio.format;
+      return {
+        id: r.id,
+        model: r.model ?? request.model,
+        provider: r.provider,
+        message: r.message,
+        finishReason: r.finishReason,
+        usage: r.usage,
+        cost: computeCost(r.usage, request.pricing),
+        durationMs: elapsed(),
+        firstTokenMs: acc.firstOutputAt === null ? null : acc.firstOutputAt - started,
+      };
+    };
+    const partial = () => (acc.hasOutput() ? result() : null);
+
+    /**
+     * Handle parsed events: the result at [DONE] (or at the end of the
+     * stream when `last`), else null. Throws on an error event.
+     */
+    const handle = (events, last) => {
+      for (const event of events) {
+        if (event.type !== 'data') continue;
+        if (event.data.trim() === '[DONE]') return result();
+        let chunk;
+        try {
+          chunk = JSON.parse(event.data);
+        } catch {
+          throw new LlmError('invalid_response', 'A streamed chunk is not valid JSON', { status: res.status, details: excerpt(event.data), durationMs: elapsed() });
+        }
+        if (chunk?.error) {
+          // OpenRouter: error event after an HTTP 200 (finish_reason "error").
+          throw new LlmError('provider', providerMessage(chunk) ?? 'Provider error', { status: chunk.error.code ?? res.status, details: chunk, durationMs: elapsed() });
+        }
+        acc.add(chunk, Date.now());
+      }
+      if (!last) return null;
+      // Stream ended without [DONE]: complete only if a finish reason came.
+      if (acc.finishReason) return result();
+      throw new LlmError('network', 'The answer was interrupted (connection closed before the end)', { durationMs: elapsed() });
+    };
+
+    try {
+      res = await fetchImpl(endpoint, {
+        method: 'POST', headers: { ...headers(), Accept: 'text/event-stream' }, body: JSON.stringify(body), signal: combined,
+      });
+      touch();
+      if (!res.ok) throw httpError(res, await res.text(), elapsed);
+      if (!/text\/event-stream/i.test(res.headers.get('content-type') ?? '')) {
+        // A server ignoring "stream" may answer with plain JSON.
+        const text = await res.text();
+        if (/^\s*\{/.test(text)) return jsonResult(res, text, request, elapsed);
+        const parser = new SseParser();
+        const events = [...parser.feed(text), ...parser.end()];
+        if (!events.some((e) => e.type === 'data')) return jsonResult(res, text, request, elapsed);
+        return handle(events, true);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      const parser = new SseParser();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        touch();
+        const finished = handle(parser.feed(decoder.decode(value, { stream: true })), false);
+        if (finished) {
+          reader.cancel().catch(() => {});
+          return finished;
+        }
+      }
+      return handle([...parser.feed(decoder.decode()), ...parser.end()], true);
+    } catch (err) {
+      if (signal?.aborted) throw new LlmError('aborted', 'Request stopped', { durationMs: elapsed(), partial: partial() });
+      if (err instanceof LlmError) {
+        err.partial ??= partial();
+        throw err;
+      }
+      if (timedOut === 'idle') {
+        throw new LlmError('timeout', `No data received for ${Math.round(timeout / 1000)} s`, { durationMs: elapsed(), partial: partial() });
+      }
+      if (timedOut === 'total') {
+        throw new LlmError('timeout', `Answer not finished after ${Math.round(maxMs / 1000)} s`, { durationMs: elapsed(), partial: partial() });
+      }
+      const e = networkError(err, elapsed);
+      e.partial = partial();
+      throw e;
+    } finally {
+      clearTimeout(idle);
+      clearTimeout(total);
+    }
   }
 
   return { complete };

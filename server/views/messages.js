@@ -163,6 +163,7 @@ export function messageStats(ctx, message) {
   const cost = typeof message.cost === 'number' ? message.cost : u?.cost ?? null;
   if (cost !== null && Number.isFinite(cost)) list.push(ctx.t('stats.cost', { cost: formatCost(ctx, cost) }));
   if (typeof message.durationMs === 'number') list.push(ctx.t('stats.duration', { seconds: formatSeconds(ctx, message.durationMs) }));
+  if (typeof message.firstTokenMs === 'number') list.push(ctx.t('stats.firstToken', { seconds: formatSeconds(ctx, message.firstTokenMs) }));
   return { info, list };
 }
 
@@ -297,7 +298,8 @@ export function renderMessage(ctx, message, index, { showReasoning = true, conti
     ? html`<p><time datetime="${message.date}">${date}</time></p>
 ` : '';
   return html`<div class="message message-${role}${continued ? ' message-continued' : ''}" id="message-${index}" data-index="${index}" data-role="${role}" data-source="${text}"${attachments ? html` data-attachments="${JSON.stringify(attachments.map((a) => clientAttachment(ctx, a)))}"` : ''}${continued ? html` tabindex="-1"` : ''}>
-${heading}${reasoning ? html`<details class="reasoning">
+${heading}${role === 'assistant' && message.incomplete ? html`<p class="notice message-incomplete">${ctx.t(message.incomplete === 'stopped' ? 'message.incompleteStopped' : 'message.incompleteError')}</p>
+` : ''}${reasoning ? html`<details class="reasoning">
 <summary>${ctx.t('message.reasoning')}</summary>
 <div class="reasoning-content markdown">${raw(renderMarkdown(reasoning, { code: codeOptions(ctx, code, `message-${index + 1}-reasoning-code`) }))}</div>
 </details>

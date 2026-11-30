@@ -55,6 +55,12 @@ test('clear errors', () => {
     [{ apiKeyFile: 'test.key', maxMessageLength: '1000' }, /"maxMessageLength"/],
     [{ apiKeyFile: 'test.key', maxTitleLength: 5000 }, /"maxTitleLength"/],
     [{ apiKeyFile: 'test.key', maxAttachmentsTotalSize: 1.5 }, /"maxAttachmentsTotalSize"/],
+    [{ apiKeyFile: 'test.key', stream: 'yes' }, /"stream"/],
+    [{ apiKeyFile: 'test.key', streamUsage: 1 }, /"streamUsage"/],
+    [{ apiKeyFile: 'test.key', keepPartialAnswer: null }, /"keepPartialAnswer"/],
+    [{ apiKeyFile: 'test.key', maxRequestSeconds: -1 }, /"maxRequestSeconds"/],
+    [{ apiKeyFile: 'test.key', audioVoice: '' }, /"audioVoice"/],
+    [{ apiKeyFile: 'test.key', audioFormat: 'pcm' }, /"audioFormat"/],
   ];
   for (const [config, pattern] of cases) {
     const dir = tempProject(config);
