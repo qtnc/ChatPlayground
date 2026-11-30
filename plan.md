@@ -38,11 +38,12 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   attachments; added on 2026-11-28 at the user's request). Step 20's
   real image request done (free Nvidia vision model). Step 16 skipped.
 - **Step 21 done** (generated files, code block improvements, syntax
-  highlighting; 2026-11-29). **Next: step 22** (generated titles),
-  then 23 (tool loop and workspace file tools) and 24 (workspace
-  pages, to detail first); planned with the user's answers on
-  2026-11-29. A real image generation request is still to do, with the
-  user's agreement (paid models only).
+  highlighting; 2026-11-29). **Next: step 22** (server-side
+  streaming and audio output, added 2026-11-30; questions answered),
+  then 23 (progressive display in the browser), 24 (generated titles),
+  25 (tool loop and workspace file tools) and 26 (workspace pages, to
+  detail first). A real image generation request is still to do, with
+  the user's agreement (paid models only).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -892,6 +893,21 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   list in the system prompt), rename / delete without version history.
   Order reversed: step 23 = tool loop + tools + storage, step 24 =
   pages + attaching a workspace file to a message.
+- 2026-11-30 — User request: server-side streaming before titles and
+  tools (inactivity timeout instead of a total one for long / local
+  generations, audio output). New step 22 (server-side streaming +
+  audio output, moved from "Later"); former steps 22–24 renumbered
+  23–25 (titles, tool loop, workspace pages; older log lines keep the
+  old numbers). New optional step 26: progressive display in the
+  browser (`streamToBrowser`, default off). Nothing implemented.
+- 2026-11-30 — User answers: partial answer dropped by default,
+  configurable (`keepPartialAnswer`); "time to first token" stat added;
+  browser streaming moved right after step 22 (streaming finished
+  before the tools): steps now 22 server streaming, 23 browser display,
+  24 titles, 25 tool loop, 26 workspace pages; no `aria-busy` (useless
+  outside a live region); only complete paragraphs / lists / tables
+  shown while streaming. Free real requests on OpenRouter / Groq
+  allowed for steps 22–23.
 
 ## 0. Architecture overview
 
@@ -1591,7 +1607,152 @@ refused, shown as a notice. Code highlighting colours have a contrast of
 at least 5.7:1 in both modes. Not done: a real image request (no free
 image model in the last /models list; needs the user's agreement).
 
-### Step 22 — Generated titles
+### Step 22 — Server-side streaming (and audio output)
+
+User request (2026-11-30): use `stream: true` upstream now, before the
+titles and the tools. Reasons: a long or local (slow) generation no
+longer hits the request timeout (the timeout becomes an inactivity
+timeout: data keeps arriving, including OpenRouter's keep-alive
+comments, so a 10-minute answer is fine), and models generating audio
+become usable (OpenRouter returns audio only when streaming). The
+browser still receives one complete answer, exactly as today: nothing
+changes for the user interface (progressive display in the browser is
+step 23, done right after this one: the user wants streaming finished
+before the tools). User decisions (2026-11-30): partial answers dropped
+by default, configurable; "time to first token" stat wanted; free
+requests on OpenRouter and Groq allowed for these streaming steps (audio
+and image generation tested later with a paid model).
+
+Tasks:
+- [ ] Config (`DEFAULTS`, validation, `config.example.json`, README):
+      `stream` (default `true`; `false` keeps today's non-streaming
+      path, for a provider that misbehaves), `streamUsage` (default
+      `true`: sends `stream_options: {include_usage: true}`, needed by
+      OpenAI / Groq to get the usage in the last chunk; `false` for a
+      server rejecting it). `requestTimeoutSeconds` keeps its name and
+      default (300) but means, when streaming, "no data received for N
+      seconds" (first byte included: a local server may process a long
+      prompt for minutes before the first token); new
+      `maxRequestSeconds` = total cap (default 3600, `0` = none). Both
+      timeouts give the same `timeout` error as today, the message names
+      which one. `stream` / `stream_options` from `extraBody` are
+      overridden.
+- [ ] SSE reader in `llm.js` (no dependency): native `fetch` body read
+      as a stream, `TextDecoder` in streaming mode (a UTF-8 character
+      may be split between chunks), lines split on LF / CRLF, `data:`
+      lines joined per event, comment lines (`: OPENROUTER PROCESSING`)
+      only reset the inactivity timer, `data: [DONE]` ends, invalid
+      JSON in one event = `invalid_response` error. The stop button
+      aborts the read as today (closing the connection also stops the
+      generation and its billing at most providers).
+- [ ] Message reassembly (`server/stream.js`, pure functions, tested):
+      the chunks' `choices[0].delta` are merged into one message of the
+      same shape as a non-streamed `choices[0].message`, so storage,
+      re-sending (`raw` mode), display, totals and generated files work
+      unchanged. Rules: string fields concatenated (`content`,
+      `reasoning`, `refusal`…); `tool_calls` merged by `index` (`id`,
+      `type`, `function.name` set once, `function.arguments`
+      concatenated: needed by step 25); `reasoning_details` merged by
+      `index` (text fields concatenated, other fields such as
+      `signature` / encrypted `data` kept as received: OpenRouter needs
+      them back unchanged); `images` appended; `audio` (`data`
+      base64 concatenated, `transcript` concatenated, `id`, `format`,
+      `expires_at` kept); other arrays appended, other scalars last
+      value wins; `role` defaults to `assistant`. Top level: `id`,
+      `model`, `provider` from the first chunk carrying them,
+      `finish_reason` from the last, `usage` from the chunk carrying it
+      (usually the last, with empty `choices`).
+- [ ] Errors while streaming: HTTP error before the stream = unchanged
+      handling (JSON body); an SSE event with `error` (OpenRouter sends
+      it after an HTTP 200, with `finish_reason: "error"`) = `provider`
+      error; connection closed without `[DONE]` nor `finish_reason` =
+      `network` error ("answer interrupted").
+- [ ] Verification against real answers: capture with
+      `tools/capture-fixtures.js` (new `stream` command) one streamed
+      answer with reasoning from OpenRouter's free model and one from
+      Groq (2 short requests, with the user's agreement), stored as
+      `mock/fixtures/*-stream.real.txt` (raw SSE text); a test replays
+      them and compares the reassembled message with the non-streamed
+      fixtures of the same models (same fields, same types).
+- [ ] Audio output (moved here from "Later"): `audio` in the model's
+      output modalities → `modalities: ["text", "audio"]` and `audio:
+      {voice, format: "pcm16"}` (config `audioVoice`, default `alloy`;
+      `audioFormat` default `pcm16`), only when streaming is on. PCM16
+      (24 kHz mono, little-endian, OpenAI's format) wrapped in a WAV
+      header (`server/generated.js`, `pcm16ToWav()`), stored and
+      displayed like today's generated audio (`<audio controls>` +
+      transcript). Re-sent as its transcript (unchanged rule).
+- [ ] Mock: `stream: true` supported (instead of the 400 error): the
+      same answers sent as SSE chunks (content split in small pieces,
+      reasoning first, usage in a last chunk with empty `choices` when
+      `stream_options.include_usage`), keep-alive comments every
+      second while waiting; `#slow` streams slowly (stop works
+      mid-stream), new keywords `#stall` (stops sending mid-answer:
+      inactivity timeout), `#streamerror` (error event after some
+      content), `#cut` (connection closed without `[DONE]`); `#audio`
+      streamed as PCM16 chunks; `#tool-*` (step 25) will stream
+      `tool_calls` deltas.
+- [ ] Partial answer on stop / error / timeout (user decision): config
+      `keepPartialAnswer` (default `false` = today's rule: the user
+      message is removed, its text and files go back near the prompt).
+      `true`: when some content (or reasoning) already arrived, the user
+      message stays and the partial answer is stored with `incomplete:
+      "stopped" | "error"` (+ usage / cost when known); shown with a
+      notice "Incomplete answer (stopped)" / "(error: …)" before its
+      content; the error itself is displayed as today (never stored).
+      Re-sent next turn as `{role, content}` only (an unfinished
+      `reasoning_details` signature or `tool_calls` could be refused).
+      Nothing arrived yet = today's rule in both modes.
+- [ ] Stats (user decision): duration unchanged (whole request); new
+      `firstTokenMs` = time until the first delta with content,
+      reasoning, audio or tool calls (keep-alive comments and role-only
+      deltas do not count); shown as "Time to first token" in the
+      message details stats list (only when known, i.e. streamed).
+- [ ] Tests: SSE parsing (split lines, split UTF-8 characters, CRLF,
+      comments, `[DONE]`), reassembly rules (each field kind),
+      inactivity and total timeouts, stop mid-stream, error event,
+      interrupted stream, `stream: false` path unchanged, audio WAV
+      header, replay of the real fixtures.
+- [ ] CLAUDE.md decision "No streaming" updated; README (options,
+      audio).
+
+**Done when**: with the mock and `stream: true`, answers (content,
+reasoning, suggested replies, images, audio) are stored and displayed
+exactly as without streaming; a slow answer streamed for longer than
+`requestTimeoutSeconds` succeeds; `#stall` gives the inactivity timeout;
+stop mid-stream works; `#streamerror` and `#cut` give clean errors;
+`stream: false` still works; `keepPartialAnswer` both ways; the time to
+first token is shown; the real fixtures replay to the same message
+shape; tests pass. Short real requests on OpenRouter and Groq (free,
+allowed by the user). Real audio later with a paid model.
+
+### Step 23 — Progressive display in the browser
+
+Follow-up of step 22, done right after it (user decision 2026-11-30:
+finish streaming before the tools). To detail and test with the user
+(JAWS + Chrome, then NVDA / VoiceOver). Planned content:
+- Option `streamToBrowser` (config, default `false`); later a per-user
+  preference (with `focusOnAnswer`, see "Later"), maybe a per-browser
+  choice stored in localStorage. Off = exactly today's behaviour.
+- The server publishes the partial answer (throttled: at most every
+  ~1 s, never per token) to the sockets of the conversation; a page
+  rendered or resynced (`hello`) during the answer gets the partial
+  text so far.
+- Accessible display: a "answer in progress" block after the last
+  message, no live region for its content (rule unchanged: only short
+  status announcements; no `aria-busy` either: useless outside a live
+  region, user remark), no focus move, no scrolling. Only completed
+  blocks (paragraphs, whole lists, tables, closed code fences; user
+  agreed) are appended, never re-rendered: nodes a screen reader user
+  may be reading are never replaced. The unfinished last block is not
+  shown until complete.
+- Reasoning shown the same way inside its collapsed `<details>`.
+- At the end: the block is replaced by the server-rendered message as
+  today (same focus rule `focusOnAnswer`, same announcement).
+- To check: how JAWS / NVDA virtual buffers react to appended content
+  (reading position kept?).
+
+### Step 24 — Generated titles
 
 User request (2026-11-29): optionally generate the title of a new
 conversation from its first message with a small model, instead of the
@@ -1662,14 +1823,14 @@ link is absent; a failed title request keeps the title; the totals
 include the title cost; tests pass. One short real request, only if the
 user agrees.
 
-### Step 23 — Tool loop and workspace file tools
+### Step 25 — Tool loop and workspace file tools
 
 User request (2026-11-29): a file storage space and agent tools to list,
 read and write files in it: a memory shared between conversations, and
 long Markdown documents written by the model that the user can download
 or work on at the same time. No advanced coding features. Split in two
 steps (user decision): this step = tool loop + tools + workspace
-storage; step 24 = pages to manage the workspace.
+storage; step 26 = pages to manage the workspace.
 
 How other chat apps do it (for reference): the tools are simple, the
 work is around them. The Claude API "memory" tool gives a `/memories`
@@ -1697,7 +1858,7 @@ Tasks:
       `getFile`, `saveFile`, `appendFile`, `renameFile`, `deleteFile`),
       stored under `<dataDir>/workspace/`, never read directly by other
       modules. Each file has a version (content hash) returned by reads,
-      for the conflict checks of step 24. Writes serialised (one lock
+      for the conflict checks of step 26. Writes serialised (one lock
       for the workspace).
 - [ ] Names: flat, letters (any script), digits, space, `-_.`, one
       extension from a whitelist (`.md`, `.txt`, `.json`, `.csv`,
@@ -1769,7 +1930,7 @@ Tasks:
       totals, copy source).
 - [ ] Branch copies the rounds (workspace files are shared, not copied).
 - [ ] Live notification `workspace` (published to all sockets) when a
-      file changes, for step 24's pages (no UI yet).
+      file changes, for step 26's pages (no UI yet).
 - [ ] Mock: a model with `tools`; keywords `#tool-list`, `#tool-read`,
       `#tool-write`, `#tool-append`, `#tool-edit`, `#tool-rename`,
       `#tool-delete`, `#tool-error` (bad arguments), `#tool-loop`
@@ -1792,9 +1953,9 @@ the rounds; a new conversation inherits the setting; tests pass. One
 short real request on a free model supporting tools, only if the user
 agrees (each round uses quota).
 
-### Step 24 — Workspace pages
+### Step 26 — Workspace pages
 
-Pages for the user to manage the workspace of step 23, and attaching a
+Pages for the user to manage the workspace of step 25, and attaching a
 workspace file to a message (user decision 2026-11-29). To detail with
 the user before implementing; planned content:
 - `/files`: H1 "Files", list (name link, size, date, options menu Open /
@@ -1811,7 +1972,7 @@ the user before implementing; planned content:
   content under the user; the `/files` list is refreshed the same way.
 - Rename / delete with dialogs (JS) and pages (no JS), like the
   conversations.
-- Links from the "Actions" list of step 23 to the file pages.
+- Links from the "Actions" list of step 25 to the file pages.
 - Attach a workspace file to a message (works without file tools): a
   copy goes into the message attachments (text kind).
 - Works without JavaScript, both locales, tests.
@@ -1853,11 +2014,8 @@ usual rules (no hack for one screen reader that degrades another).
    on fields with errors.
 
 ### Later / optional (not scheduled)
-- Audio output with OpenRouter: server-side streaming only (the client
-  still gets one final answer), concatenate `delta.audio` data, wrap
-  PCM16 in a WAV header, store like other generated files.
 - Model sorting by price, filtering by modality.
 - Authentication / multi-user (default server key, optional per-user key).
 - Export a conversation (Markdown / JSON).
-- Other tools / function calling experiments (after step 23).
+- Other tools / function calling experiments (after step 25).
 - `focusOnAnswer` as a per-user preference in the UI.

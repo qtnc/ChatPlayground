@@ -85,8 +85,12 @@ accessibility checks". Run them only when the user asks.
   Each assistant message records the system prompt name in effect.
 - Mock = standalone stub server in `mock/`, no mock code inside `server/`;
   the app is pointed at it through `baseUrl`.
-- No streaming. ARIA live region only for short status announcements,
-  never for message content.
+- No streaming to the browser: one complete answer per message.
+  Upstream streaming (server side only) planned in step 22 (user
+  request 2026-11-30); progressive display in the browser is step 23
+  (`streamToBrowser`, default off; only complete blocks shown, no
+  `aria-busy`: useless outside a live region). ARIA live region
+  only for short status announcements, never for message content.
 - No auto-scroll, no infinite scroll; explicit pagination only.
 - No hacks for one screen reader/browser combination that degrade another.
   Allowed (user tested, 2026-11-29): `role="text"` on non-semantic
