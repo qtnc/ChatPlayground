@@ -297,7 +297,9 @@ accessibility checks". Run them only when the user asks.
   images (alt "Generated image N"), `<audio controls>` + transcript.
   Audio output (step 22): `modalities: ["text", "audio"]` + `audio:
   {voice, format}` only when streaming; PCM16 wrapped in WAV
-  (`pcm16ToWav`).
+  (`pcm16ToWav`). Large `reasoning.encrypted` blocks (Gemini image
+  models, about 0.8 MB) stored the same way (`reasoningData`, kind
+  `reasoning`, not displayed), put back when re-sent in raw mode.
 - Streaming (step 22, `server/stream.js`): `SseParser` +
   `StreamAccumulator` rebuild a message of the same shape as a
   non-streamed `choices[0].message` (strings concatenated,

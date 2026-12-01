@@ -67,7 +67,7 @@ export function toUpstreamMessages(messages, systemPrompt, { assistantMessages =
       out.push({ role: m.role, content: userContentParts(m.content, m.attachments, files) });
     } else if (!m.raw) out.push({ role: m.role, content: m.content });
     else {
-      const raw = upstreamAssistant(m, files, { resend: resendGeneratedFiles && assistantMessages === 'raw' });
+      const raw = upstreamAssistant(m, files, { resend: resendGeneratedFiles && assistantMessages === 'raw', reasoning: assistantMessages === 'raw' });
       out.push(assistantMessages === 'standard' ? standardMessage(raw) : raw);
     }
   }

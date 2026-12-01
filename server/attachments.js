@@ -180,10 +180,10 @@ export function userContentParts(text, attachments, files) {
   return parts;
 }
 
-/** Ids of every attachment and generated file of stored messages. */
+/** Ids of every attachment, generated file and reasoning block of stored messages. */
 export function attachmentIds(messages) {
   const ids = (list) => (Array.isArray(list) ? list.map((a) => a.id) : []);
-  return messages.flatMap((m) => [...ids(m.attachments), ...ids(m.generated)]);
+  return messages.flatMap((m) => [...ids(m.attachments), ...ids(m.generated), ...ids(m.reasoningData)]);
 }
 
 // ---- display texts

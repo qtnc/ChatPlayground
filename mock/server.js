@@ -33,6 +33,10 @@
 //                 when the request asks for modalities ["image", ...]. The
 //                 text says how many images came back in the history.
 //   #badimage     generated image of an unsupported type (SVG data URL)
+//   #encrypted    adds a large reasoning_details item of type
+//                 "reasoning.encrypted" (40 000 characters), like Gemini
+//                 image models; the text says how many characters of
+//                 encrypted reasoning came back in the history
 //   #audio        answer with message.audio {id, data (fixtures/sample.wav),
 //                 transcript, expires_at}, like OpenAI's non-streamed audio
 //   Streaming (request with "stream": true): status 200 at once, keep-alive
@@ -243,6 +247,13 @@ ${BUTTONS_BLOCK}`;
       images.push({ type: 'image_url', image_url: { url: `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}` }, index: images.length });
     }
 
+    if (keywords.has('#encrypted')) {
+      const back = messages.filter((m) => m.role === 'assistant' && Array.isArray(m.reasoning_details))
+        .flatMap((m) => m.reasoning_details).filter((d) => d?.type === 'reasoning.encrypted')
+        .reduce((n, d) => n + (typeof d.data === 'string' ? d.data.length : 0), 0);
+      content += ` Answer with encrypted reasoning (encrypted reasoning re-sent in the history: ${back} characters).`;
+    }
+
     const wantsReasoning = keywords.has('#reasoning') || (body.reasoning && body.reasoning.effort !== 'none' && body.reasoning.enabled !== false);
     const reasoningText = wantsReasoning
       ? [`The user is on turn ${turn}. I should produce a mock answer with some Markdown.`,
@@ -259,6 +270,11 @@ ${BUTTONS_BLOCK}`;
     if (reasoningText) {
       message.reasoning = reasoningText;
       message.reasoning_details = [{ type: 'reasoning.text', text: reasoningText, format: 'unknown', index: 0 }];
+    }
+    if (keywords.has('#encrypted')) {
+      const details = message.reasoning_details ?? [];
+      details.push({ type: 'reasoning.encrypted', data: 'QUJD'.repeat(10000), format: 'google-gemini-v1', index: details.length });
+      message.reasoning_details = details;
     }
 
     const promptTokens = estimateTokens(messages.map((m) => textOf(m.content)).join('\n'));
@@ -325,6 +341,9 @@ ${BUTTONS_BLOCK}`;
       }
     }
     for (const p of pieces(message.content ?? '', 16)) chunks.push(chunk({ role: 'assistant', content: p }));
+    for (const d of message.reasoning_details ?? []) {
+      if (d.type === 'reasoning.encrypted') chunks.push(chunk({ role: 'assistant', content: '', reasoning_details: [d] }));
+    }
     if (message.images) chunks.push(chunk({ role: 'assistant', content: '', images: message.images }));
     if (message.audio) {
       const { id, transcript, expires_at: expiresAt } = message.audio;

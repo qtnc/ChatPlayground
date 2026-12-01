@@ -9,7 +9,7 @@ import { createApp } from '../server/app.js';
 import { JobManager } from '../server/jobs.js';
 import { createLlmClient, buildRequestBody } from '../server/llm.js';
 import { createChat, requestModalities } from '../server/chat.js';
-import { extractGenerated, decodeDataUrl, sniffAudioType, upstreamAssistant, GENERATED_IMAGE_TYPES } from '../server/generated.js';
+import { extractGenerated, decodeDataUrl, sniffAudioType, upstreamAssistant, restoreReasoning, LARGE_REASONING_CHARS, GENERATED_IMAGE_TYPES } from '../server/generated.js';
 import { renderMessage } from '../server/views/messages.js';
 import { createI18n } from '../server/i18n.js';
 import { tempStorage } from './helpers.js';
@@ -66,6 +66,39 @@ test('extractGenerated: images, image parts, audio; data removed from the raw me
   assert.equal(extractGenerated(message, { maxSize: 10 }).dropped[0].error, 'too_big');
   const plain = { role: 'assistant', content: 'x' };
   assert.equal(extractGenerated(plain).raw, plain, 'nothing generated: same object');
+});
+
+test('large encrypted reasoning: taken out of raw, put back on re-send, missing block removed', () => {
+  const big = 'x'.repeat(LARGE_REASONING_CHARS);
+  const message = {
+    role: 'assistant', content: 'Hi',
+    reasoning_details: [
+      { type: 'reasoning.text', text: 'think', index: 0 },
+      { type: 'reasoning.encrypted', data: 'small', index: 1 },
+      { type: 'reasoning.encrypted', data: big, format: 'google-gemini-v1', index: 2 },
+    ],
+  };
+  const r = extractGenerated(message);
+  assert.equal(r.reasoning.length, 1);
+  assert.equal(r.reasoning[0].index, 2);
+  assert.equal(r.reasoning[0].data.toString('utf8'), big);
+  assert.equal(r.raw.reasoning_details[2].data, '');
+  assert.equal(r.raw.reasoning_details[1].data, 'small', 'small blocks stay');
+  assert.equal(message.reasoning_details[2].data, big, 'input not mutated');
+  assert.equal(extractGenerated({ role: 'assistant', content: 'x' }).reasoning.length, 0);
+
+  const stored = { role: 'assistant', raw: r.raw, reasoningData: [{ id: 'b1', index: 2, size: big.length }] };
+  const files = new Map([['b1', r.reasoning[0].data]]);
+  assert.deepEqual(upstreamAssistant(stored, files), message);
+  assert.deepEqual(restoreReasoning(r.raw, stored.reasoningData, files), message);
+  // Block lost: its item is removed, the others are kept.
+  const without = upstreamAssistant(stored, new Map());
+  assert.deepEqual(without.reasoning_details.map((d) => d.index), [0, 1]);
+  // Standard mode: nothing restored (reasoning_details dropped anyway).
+  assert.equal(upstreamAssistant(stored, files, { reasoning: false }).reasoning_details[2].data, '');
+  // Through the request builder.
+  const body = buildRequestBody({ model: 'm', messages: [{ role: 'user', content: 'a' }, stored, { role: 'user', content: 'b' }], files });
+  assert.equal(body.messages[1].reasoning_details[2].data, big);
 });
 
 test('request: modalities only for image models; generated images re-sent (option)', () => {
@@ -192,6 +225,25 @@ test('image answer: stored as a file, displayed, downloadable, re-sent, copied b
   const copy = await chat.branch(id, 1);
   const branchId = (copy.conversation ?? copy).id;
   assert.deepEqual(await storage.getAttachmentData(branchId, a.generated[0].id), png, 'branch copies generated files');
+});
+
+test('encrypted reasoning answer: stored apart, re-sent, copied by a branch (streamed too)', async () => {
+  const { id, answer } = await send(null, 'Draw #encrypted');
+  assert.equal(answer.type, 'answer');
+  const stored = await storage.getConversation(id);
+  const a = stored.messages[1];
+  assert.equal(a.reasoningData.length, 1);
+  assert.equal(a.reasoningData[0].size, 40000);
+  assert.ok(JSON.stringify(stored).length < 20000, 'no encrypted data in the conversation JSON');
+  assert.equal((await storage.getAttachmentData(id, a.reasoningData[0].id)).length, 40000);
+  assert.doesNotMatch(answer.html, /reasoning-d.txt/, 'not listed as a generated file');
+
+  const second = await send(id, 'Again #encrypted');
+  assert.match(second.answer.html, /encrypted reasoning re-sent in the history: 40000 characters/);
+
+  const copy = await chat.branch(id, 1);
+  const branchId = (copy.conversation ?? copy).id;
+  assert.equal((await storage.getAttachmentData(branchId, a.reasoningData[0].id)).length, 40000, 'branch copies reasoning blocks');
 });
 
 test('unsupported generated image and audio answer', async () => {

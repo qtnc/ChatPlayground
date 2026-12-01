@@ -46,8 +46,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 - **Step 24 implemented** (generated titles, `titleModel`; 2026-11-30):
   mock tests and 3 real title requests done (Nemotron free), user test
   pending. **Next**: step 25 (tool loop and workspace file tools), then
-  26 (workspace pages, to detail first). A real image generation request is still to do, with
-  the user's agreement (paid models only).
+  26 (workspace pages, to detail first). Real paid image and audio
+  output tested on 2026-12-01 (see Progress log); large encrypted
+  reasoning blocks now stored apart. Steps 25-28 revised with the user
+  (2026-12-01).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -955,6 +957,37 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   discussion s'appelle « Carnet écossais »" (wording not in the
   instruction) -> "Carnet écossais". Local `config.json` uses it;
   config keys starting with `//` are now comments (ignored).
+- 2026-12-01 — Real paid image and audio output (user's request, cheap
+  models, through `buildRequestBody` + streaming + `StreamAccumulator`
+  + `extractGenerated`, same path as the app; about 0.10 USD in all):
+  `google/gemini-3.1-flash-lite-image` (0.034 USD per image, 1120
+  image tokens): `message.images` with a `data:image/jpeg` URL (JPEG,
+  not PNG), stored fine; content sometimes empty (image only); finish
+  reason `stop`. It also returns `reasoning_details` of type
+  `reasoning.encrypted` (format `google-gemini-v1`) of about 0.8 MB,
+  kept in `raw`: stored in the conversation JSON and re-sent each turn
+  (not billed as prompt tokens). Follow-up turn ("make it green") with
+  the image re-sent as `images` and the encrypted block: accepted,
+  coherent edit. `openai/gpt-audio-mini` (0.00016 USD): streamed
+  `delta.audio` with `id`, `transcript` pieces and PCM16 data;
+  reassembled WAV checked (24 kHz mono, little-endian confirmed, 2.2 s);
+  no `finish_reason` at all, only `[DONE]` (accepted by our rule).
+  Open point: the 0.8 MB encrypted block per image answer (move large
+  `reasoning.encrypted` data to the attachment storage?), to decide
+  with the user. Models list refreshed (`models-full.local.json`).
+- 2026-12-01 — Large encrypted reasoning blocks stored apart (user
+  agreement): `extractGenerated` takes out `reasoning.encrypted` data
+  of 32 K characters or more (`LARGE_REASONING_CHARS`), stored through
+  the attachment storage (kind `reasoning`, never displayed), listed in
+  the answer's `reasoningData: [{id, index, size}]`, left empty in
+  `raw`; put back by `upstreamAssistant` in raw mode (a missing block
+  removes its item); `attachmentIds` includes them (branch copy,
+  loading). Mock keyword `#encrypted`. 207 tests. Plan: steps 25-28
+  revised with the user's decisions (binary files in the workspace,
+  limits 10 MB / 100 MB, `replace_all`, glob, `search_files`,
+  `workspaceAccess` in the parameters dialog, `get_datetime`; step 26
+  "Save to my workspace"; new step 27 web / conversations / date with
+  OpenRouter server tools; step 28 projects).
 
 ## 0. Architecture overview
 
@@ -1967,35 +2000,58 @@ Tasks:
       stored under `<dataDir>/workspace/`, never read directly by other
       modules. Each file has a version (content hash) returned by reads,
       for the conflict checks of step 26. Writes serialised (one lock
-      for the workspace).
+      for the workspace). Every function takes a workspace id
+      ("default" for now) so step 28's projects need no migration.
 - [ ] Names: flat, letters (any script), digits, space, `-_.`, one
-      extension from a whitelist (`.md`, `.txt`, `.json`, `.csv`,
-      `.html`, `.xml`, `.yaml`, `.yml`…); no `/`, `\`, `..`, leading
-      dot, control characters, reserved Windows names; case-insensitive
-      uniqueness (Windows). UTF-8 text only.
+      extension from a whitelist; no `/`, `\`, `..`, leading dot,
+      control characters, reserved Windows names; case-insensitive
+      uniqueness (Windows). Two kinds (user decision 2026-12-01: images
+      and audio too, to avoid downloading / uploading them again):
+      text (`.md`, `.txt`, `.json`, `.csv`, `.html`, `.xml`, `.yaml`,
+      `.yml`, `.svg`…, UTF-8) and binary (`.png`, `.jpg`, `.jpeg`,
+      `.webp`, `.gif`, `.wav`, `.mp3`, `.ogg`, `.flac`, `.pdf`). SVG is
+      text (readable and editable by the model); it is served only as a
+      download or in `<img>` (never as a page of our origin: it may
+      contain scripts). The text tools refuse binary files with a clear
+      message ("photo.png is an image: it cannot be read as text").
 - [ ] Config (`DEFAULTS`, validation, `config.example.json`):
       `maxWorkspaceFiles` (default 100), `maxWorkspaceSize` (total,
-      default 10 MB), `maxWorkspaceFileSize` (default 1 MB),
+      default 100 MB), `maxWorkspaceFileSize` (default 10 MB),
       `maxToolRounds` (default 10), `maxToolReadChars` (what one
-      `read_file` returns, default 50 000).
-- [ ] Setting `fileTools`: `off` (default) | `read` | `write`, stored in
-      the conversation settings and the last settings (new conversations
-      inherit it). Link "File tools: Off" near the model / parameters
-      links in `#prompt-options`, opening a small modal dialog (choice
-      list like the system prompts; page without JavaScript). Shown only
+      `read_file` returns, default 50 000), `maxSearchResults` (default
+      50).
+- [ ] Setting `workspaceAccess` (user decision 2026-12-01): `none`
+      (default) | `read` | `write`, stored in the conversation settings
+      and the last settings (new conversations inherit it). In the
+      generation parameters dialog / page, in a fieldset "Access"
+      (radio buttons; step 27 adds web and conversations to it); the
+      "Parameters: summary" link names the accesses given. Offered only
       when the selected model supports tools (`model.tools`); when it
       does not, tools are not sent (the stored value is kept, like
       parameters).
-- [ ] Tools (OpenAI function format, English descriptions; only the
-      first two in `read` mode):
-      `list_files` → names, sizes, dates, and the limits left;
+- [ ] Tools (OpenAI function format, English descriptions; only
+      `list_files`, `read_file`, `search_files` in `read` mode):
+      `list_files {pattern?}` → names, kinds, sizes, dates, and the
+      limits left; `pattern` = simple glob (`*`, `?`, case-insensitive);
       `read_file {name, offset?, limit?}` → lines from offset (1-based),
       total line count, truncated at `maxToolReadChars` with a note;
+      `search_files {query, regex?, pattern?}` → matching lines of the
+      text files (name, line number, line shortened), at most
+      `maxSearchResults` with a note; `regex: true` = JavaScript regular
+      expression (invalid one = error result; time-bounded: lines of
+      limited length, no catastrophic pattern can block the server for
+      long), otherwise case-insensitive plain text;
       `write_file {name, content}` → create or replace;
       `append_file {name, content}`;
-      `edit_file {name, old_text, new_text}` → exact match, must be
-      unique, error otherwise;
-      `rename_file {name, new_name}`, `delete_file {name}`.
+      `edit_file {name, old_text, new_text, replace_all?}` → exact
+      match; without `replace_all` it must be unique (error otherwise),
+      with it every occurrence is replaced and the count returned;
+      `rename_file {name, new_name}`, `delete_file {name}` (both work on
+      binary files too).
+      `get_datetime {}` → current date, time and time zone of the
+      server (user decision: the date is available as soon as one
+      access is given; step 27 uses OpenRouter's `openrouter:datetime`
+      instead when available).
       Results: short JSON; errors as text the model can act on ("file
       not found", "old_text found 3 times", "limit reached: 100 files").
       Invalid JSON arguments = error result, not a crash.
@@ -2048,14 +2104,16 @@ Tasks:
 - [ ] Strings in both locales; README (what the tools do, cost: one
       request per round, shared workspace, no undo of deletions).
 - [ ] Tests: name validation and confinement, limits, each tool and its
-      errors, read modes, loop and round limit, stop between rounds,
+      errors (binary files refused by the text tools, glob, search with
+      and without regex, invalid regex, replace_all), read modes,
+      get_datetime only with an access, loop and round limit, stop between rounds,
       error after a finished round, display grouping, numbering and
       pagination, branch, totals.
 
 **Done when**: with the mock and a tools model, the model lists, reads,
 writes, appends, edits, renames and deletes workspace files through tool
-calls in `write` mode, only lists and reads in `read` mode, and gets no
-tools in `off` mode or with a model without tools; actions are listed in
+calls in `write` mode, only lists, searches and reads in `read` mode,
+and gets no tools in `none` mode or with a model without tools; actions are listed in
 the answer; the round limit and stop work; an error after a round keeps
 the rounds; a new conversation inherits the setting; tests pass. One
 short real request on a free model supporting tools, only if the user
@@ -2082,8 +2140,63 @@ the user before implementing; planned content:
   conversations.
 - Links from the "Actions" list of step 25 to the file pages.
 - Attach a workspace file to a message (works without file tools): a
-  copy goes into the message attachments (text kind).
+  copy goes into the message attachments (its kind: text, image…).
+- "Save to my workspace" (user decision 2026-12-01) for message
+  attachments, generated files and code blocks (long ones at least;
+  next to Copy / Download): a dialog with the proposed name, editable
+  (error in the dialog if it exists or is invalid; "Replace" offered),
+  a page without JavaScript.
+- Binary files (images, audio, PDF): view page shows the image (`alt` =
+  name) or an `<audio controls>` player, Download, Rename, Delete; no
+  Edit. SVG shown in `<img>` only, served with the attachment safety
+  headers.
 - Works without JavaScript, both locales, tests.
+
+### Step 27 — Web and conversation access, date
+
+User decisions (2026-12-01). Three access settings in the parameters
+dialog ("Access" fieldset of step 25), all off by default, inherited
+like the other settings: workspace (step 25), web: no | yes,
+conversations: no | yes (renaming included). The date tool is sent as
+soon as one access is given (no use without outside access).
+- [ ] First check (one cheap real request, with the user's agreement):
+      OpenRouter documents its server tools (`tools: [{type:
+      "openrouter:web_search"}]`, `openrouter:web_fetch`,
+      `openrouter:datetime`; executed by OpenRouter, mixed with our
+      function tools; `max_tool_calls`; citations in
+      `message.annotations` `url_citation`; `usage.server_tool_use_details`;
+      cost included in `usage.cost`) with examples on its Responses API
+      only. Verify they work in Chat Completions, streamed, and what the
+      answer contains. If not: stop and discuss (Responses API or local
+      tools).
+- [ ] Config `serverTools`: `auto` (default: on when the `baseUrl` host
+      is openrouter.ai) | `true` | `false`. Web access offered only
+      with server tools (no local web search). Date:
+      `openrouter:datetime` when server tools are on, otherwise our
+      `get_datetime`.
+- [ ] Web: `openrouter:web_search` (`max_results` from config) and
+      `openrouter:web_fetch`; paid (about 0.001-0.015 USD per search,
+      fetch free with engine `openrouter`): the help text says so.
+      Citations shown after the content as a list of links "Sources";
+      search / fetch counts in the message stats and the Actions list.
+- [ ] Conversations: `list_conversations {page?}` (titles, ids, dates),
+      `search_conversations {query}` (matching messages, shortened),
+      `read_conversation {id, offset?, limit?}` (messages in parts,
+      truncated like `read_file`), `rename_conversation {title}`
+      (current conversation; `titleSource` becomes `user`, so the
+      automatic title never overwrites it; `renamed` push). The help
+      text says that past conversations are then sent to the provider.
+- [ ] Mock keywords, both locales, README, tests.
+
+### Step 28 — Projects (to detail when we get there)
+
+User ideas (2026-12-01): a project is a partition: project A has no
+access to the files and conversations of project B; project
+instructions in a visible, editable workspace file (e.g.
+`instructions.md`) appended to the system prompt; open question:
+conversations grouped by project (folders) or a project chosen per
+conversation. Step 25 keeps the workspace storage ready for this (a
+workspace id, "default" for now), so no data migration is needed.
 
 ### On-demand accessibility checks (run only when the user asks)
 

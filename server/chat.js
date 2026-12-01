@@ -314,10 +314,23 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   /**
    * Store the files generated in an answer (attachment storage, moved to
    * the conversation at once). Files that cannot be kept are counted.
-   * @returns {Promise<{raw, generated: Array, dropped: number}>}
+   * Large encrypted reasoning blocks go to the same storage
+   * (`reasoningData`); one that cannot be stored stays in raw.
+   * @returns {Promise<{raw, generated: Array, dropped: number, reasoningData: Array<{id, index, size}>}>}
    */
   async function storeGenerated(id, message) {
-    const { raw, files, dropped } = extractGenerated(message, { maxSize: config.maxGeneratedFileSize ?? 20 * 1024 * 1024 });
+    const { raw, files, dropped, reasoning } = extractGenerated(message, { maxSize: config.maxGeneratedFileSize ?? 20 * 1024 * 1024 });
+    const reasoningData = [];
+    for (const block of reasoning) {
+      try {
+        const meta = await storage.saveAttachment({ name: `reasoning-${block.index}.txt`, type: 'text/plain', kind: 'reasoning', data: block.data });
+        await storage.claimAttachments(id, [meta.id]);
+        reasoningData.push({ id: meta.id, index: block.index, size: meta.size });
+      } catch (err) {
+        console.error(`Chat: cannot store a reasoning block of ${id}:`, err.message);
+        raw.reasoning_details[block.index] = { ...raw.reasoning_details[block.index], data: block.data.toString('utf8') };
+      }
+    }
     for (const d of dropped) console.warn(`Chat: generated ${d.kind} of ${id} not kept (${d.error}).`);
     let generated = [];
     let failed = 0;
@@ -331,7 +344,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         failed = files.length - generated.length;
       }
     }
-    return { raw, generated, dropped: dropped.length + failed };
+    return { raw, generated, dropped: dropped.length + failed, reasoningData };
   }
 
   /**
@@ -342,7 +355,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
    * @param {object} [options] {incomplete: 'stopped' | 'error', error: error JSON}
    */
   async function storeAnswer(id, conversation, r, systemPromptName, { incomplete = null, error = null } = {}) {
-    const { raw, generated, dropped } = await storeGenerated(id, r.message);
+    const { raw, generated, dropped, reasoningData } = await storeGenerated(id, r.message);
     const answer = {
       role: 'assistant',
       date: new Date().toISOString(),
@@ -359,6 +372,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     if (incomplete) answer.incomplete = incomplete;
     if (generated.length) answer.generated = generated;
     if (dropped) answer.droppedFiles = dropped;
+    if (reasoningData.length) answer.reasoningData = reasoningData;
     conversation.messages.push(answer);
     conversation.updatedAt = answer.date;
     try {

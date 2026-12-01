@@ -91,13 +91,15 @@ const imageUrlOf = (item) => item?.image_url?.url ?? item?.imageUrl?.url ?? (typ
  * @param {object} message choices[0].message
  * @param {object} [options]
  * @param {number} [options.maxSize] bytes per file (larger ones are dropped)
- * @returns {{raw: object, files: Array<{name, type, kind, data}>, dropped: Array<{kind, error}>}}
- *   raw: the message without the file data (unchanged when there is none)
+ * @returns {{raw: object, files: Array<{name, type, kind, data}>, dropped: Array<{kind, error}>, reasoning: Array<{index, data}>}}
+ *   raw: the message without the file data (unchanged when there is none);
+ *   reasoning: large encrypted `reasoning_details` data taken out (index
+ *   in `reasoning_details`, data as a UTF-8 Buffer), left empty in raw
  */
 export function extractGenerated(message, { maxSize = 20 * 1024 * 1024 } = {}) {
   const files = [];
   const dropped = [];
-  if (!message || typeof message !== 'object') return { raw: message, files, dropped };
+  if (!message || typeof message !== 'object') return { raw: message, files, dropped, reasoning: [] };
   const raw = { ...message };
   let images = 0;
 
@@ -144,7 +146,46 @@ export function extractGenerated(message, { maxSize = 20 * 1024 * 1024 } = {}) {
     raw.audio = rest;
   }
 
-  return { raw: files.length || dropped.length ? raw : message, files, dropped };
+  // Large encrypted reasoning blocks (Gemini image models: about 0.8 MB per
+  // answer) are kept out of the conversation JSON, like files.
+  const reasoning = [];
+  if (Array.isArray(message.reasoning_details)) {
+    const details = message.reasoning_details.map((item, index) => {
+      if (item?.type !== 'reasoning.encrypted' || typeof item.data !== 'string' || item.data.length < LARGE_REASONING_CHARS) return item;
+      reasoning.push({ index, data: Buffer.from(item.data, 'utf8') });
+      return { ...item, data: '' };
+    });
+    if (reasoning.length) raw.reasoning_details = details;
+  }
+
+  return { raw: files.length || dropped.length || reasoning.length ? raw : message, files, dropped, reasoning };
+}
+
+/** Size (characters) from which an encrypted reasoning block is stored apart. */
+export const LARGE_REASONING_CHARS = 32 * 1024;
+
+/**
+ * Raw message with its stored-apart reasoning data put back.
+ * @param {object} raw stored raw message
+ * @param {Array<{id, index}>} refs the message's `reasoningData`
+ * @param {Map<string, Buffer>|null} files id -> data; a missing block
+ *   removes its whole `reasoning_details` item (empty data could be refused)
+ */
+export function restoreReasoning(raw, refs, files) {
+  if (!Array.isArray(refs) || !refs.length || !Array.isArray(raw?.reasoning_details)) return raw;
+  const byIndex = new Map(refs.map((r) => [r.index, r.id]));
+  const details = [];
+  raw.reasoning_details.forEach((item, index) => {
+    if (!byIndex.has(index)) details.push(item);
+    else {
+      const data = files?.get(byIndex.get(index));
+      if (data) details.push({ ...item, data: data.toString('utf8') });
+    }
+  });
+  const out = { ...raw };
+  if (details.length) out.reasoning_details = details;
+  else delete out.reasoning_details;
+  return out;
 }
 
 /** Transcript of an audio answer, or null. */
@@ -156,12 +197,13 @@ export function audioTranscript(raw) {
 /**
  * Raw assistant message to re-send upstream: generated images put back
  * (`images` as data URLs) when `resend` is true; an audio answer becomes
- * its transcript (the provider's `audio.id` expires).
- * @param {object} message stored message ({raw, generated})
+ * its transcript (the provider's `audio.id` expires); reasoning data
+ * stored apart (`reasoningData`) put back when `reasoning` is true.
+ * @param {object} message stored message ({raw, generated, reasoningData})
  * @param {Map<string, Buffer>|null} files id -> data
  */
-export function upstreamAssistant(message, files, { resend = true } = {}) {
-  const raw = message.raw;
+export function upstreamAssistant(message, files, { resend = true, reasoning = true } = {}) {
+  const raw = reasoning ? restoreReasoning(message.raw, message.reasoningData, files) : message.raw;
   const generated = Array.isArray(message.generated) ? message.generated : [];
   if (!generated.length && !raw?.audio) return raw;
   const out = { ...raw };
