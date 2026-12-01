@@ -8,6 +8,12 @@
 // effort is not. Values stored for a parameter the current model does not
 // accept are kept (they apply again after switching back to a model that
 // accepts it) but are not sent.
+//
+// Access (step 25): workspaceAccess none | read | write, offered only for a
+// model supporting tools; with another model no tool is sent (the stored
+// value is kept, like the parameters).
+
+import { WORKSPACE_ACCESS } from './tools.js';
 
 /** Known reasoning efforts, from the lowest to the highest. */
 export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -30,7 +36,7 @@ const effortRank = (e) => {
 /**
  * Parameters offered for a model.
  * @param {object|null} model normalised model (models.js), null if unknown
- * @returns {{temperature: boolean, maxTokens: boolean,
+ * @returns {{temperature: boolean, maxTokens: boolean, tools: boolean,
  *   reasoning: null|{efforts: string[], defaultEffort: string|null},
  *   defaultTemperature: number|null, maxOutput: number|null}}
  */
@@ -51,6 +57,7 @@ export function availableParameters(model) {
   const defaultTemperature = model?.defaultParameters?.temperature;
   return {
     temperature: !known || supported.includes('temperature'),
+    tools: model?.tools === true,
     maxTokens: !known || supported.includes('max_tokens') || supported.includes('max_completion_tokens'),
     reasoning,
     defaultTemperature: typeof defaultTemperature === 'number' && Number.isFinite(defaultTemperature) ? defaultTemperature : null,
@@ -68,6 +75,7 @@ export function effectiveSettings(settings, model) {
   if (!available.temperature) out.temperature = null;
   if (!available.maxTokens) out.maxTokens = null;
   if (!available.reasoning || !available.reasoning.efforts.includes(settings?.reasoningEffort)) out.reasoningEffort = null;
+  out.workspaceAccess = available.tools && WORKSPACE_ACCESS.includes(settings?.workspaceAccess) ? settings.workspaceAccess : 'none';
   return out;
 }
 
@@ -92,11 +100,12 @@ export function parseWholeNumber(text) {
  * Parse the parameters form. Only the parameters offered for the model are
  * read; the others are not part of the patch (stored values are kept).
  * An empty field (or the "default" choice) means provider default (null).
- * @param {object} body form fields {temperature, maxTokens, reasoningEffort}
+ * @param {object} body form fields {temperature, maxTokens, reasoningEffort,
+ *   workspaceAccess}
  * @param {object|null} model normalised model
  * @returns {{patch: object, errors: object, values: object}}
  *   errors: field -> error code (temperature_range, max_tokens_range,
- *   invalid_effort); values: the typed texts, to show the form again
+ *   invalid_effort, invalid_access); values: the typed texts, to show the form again
  */
 export function parseParametersForm(body, model) {
   const available = availableParameters(model);
@@ -132,6 +141,13 @@ export function parseParametersForm(body, model) {
     if (!value) patch.reasoningEffort = null;
     else if (available.reasoning.efforts.includes(value)) patch.reasoningEffort = value;
     else errors.reasoningEffort = 'invalid_effort';
+  }
+  if (available.tools) {
+    const value = field('workspaceAccess');
+    values.workspaceAccess = value;
+    if (!value) patch.workspaceAccess = 'none';
+    else if (WORKSPACE_ACCESS.includes(value)) patch.workspaceAccess = value;
+    else errors.workspaceAccess = 'invalid_access';
   }
   return { patch, errors, values };
 }

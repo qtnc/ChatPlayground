@@ -74,6 +74,17 @@ export const DEFAULTS = Object.freeze({
   // (bytes); re-send generated images on the next requests (image editing).
   maxGeneratedFileSize: 20 * 1024 * 1024,
   resendGeneratedFiles: true,
+  // Workspace (step 25): files shared between conversations, used by the
+  // model through tools. Limits: number of files, total size (bytes), size
+  // of one file (bytes). Tool loop: requests per answer (the last one asks
+  // for a text answer), characters returned by one read_file, matches
+  // returned by one search_files.
+  maxWorkspaceFiles: 100,
+  maxWorkspaceSize: 100 * 1024 * 1024,
+  maxWorkspaceFileSize: 10 * 1024 * 1024,
+  maxToolRounds: 10,
+  maxToolReadChars: 50_000,
+  maxSearchResults: 50,
 });
 
 const ASSISTANT_MESSAGE_MODES = ['raw', 'standard'];
@@ -184,6 +195,12 @@ function validate(cfg) {
   }
   if (typeof cfg.syntaxHighlight !== 'boolean') throw new ConfigError('"syntaxHighlight" must be true or false.');
   checkPositiveInt(cfg, 'maxGeneratedFileSize', 200 * 1024 * 1024);
+  checkPositiveInt(cfg, 'maxWorkspaceFiles', 100_000);
+  checkPositiveInt(cfg, 'maxWorkspaceSize', 100 * 1024 * 1024 * 1024);
+  checkPositiveInt(cfg, 'maxWorkspaceFileSize', 1024 * 1024 * 1024);
+  checkPositiveInt(cfg, 'maxToolRounds', 100);
+  checkPositiveInt(cfg, 'maxToolReadChars', 10_000_000);
+  checkPositiveInt(cfg, 'maxSearchResults', 10_000);
   if (typeof cfg.resendGeneratedFiles !== 'boolean') throw new ConfigError('"resendGeneratedFiles" must be true or false.');
   if (!MAX_TOKENS_FIELDS.includes(cfg.maxTokensField)) {
     throw new ConfigError(`"maxTokensField" must be one of: ${MAX_TOKENS_FIELDS.join(', ')}.`);

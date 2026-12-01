@@ -6,7 +6,7 @@ import { conversationTotals, contextLengthFor } from './totals.js';
 import { conversationBody, notFoundBody, errorBody, deleteConfirmBody, renameBody, generateTitleBody } from './views/pages.js';
 import { LANG_COOKIE } from './i18n.js';
 import { paginate } from './pagination.js';
-import { displayOptions, formatNumber } from './views/messages.js';
+import { displayOptions, formatNumber, displayGroups } from './views/messages.js';
 import { buildUrl } from './views/pagination.js';
 import { ChatError } from './chat.js';
 import { isValidId } from './storage/index.js';
@@ -167,8 +167,11 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const conversation = loaded?.conversation;
     if (!conversation) return sendNotFound(req, res, 'conversation');
     const title = conversationTitle(req, conversation);
-    // Opens on the last page; ?page=N shows another one.
-    const pagination = paginate(conversation.messages.length, req.query.page, messagesPerPage, 'last');
+    // Opens on the last page; ?page=N shows another one. Pages count
+    // displayed messages (an answer with its tool rounds is one).
+    const groups = displayGroups(conversation.messages);
+    const pagination = paginate(groups.length, req.query.page, messagesPerPage, 'last');
+    const pending = jobs?.isPending(conversation.id) ?? false;
     const path = `/c/${conversation.id}`;
     const side = await sidebarFor(req, conversation.id, path, { page: req.query.page === undefined ? null : pagination.page });
     const body = conversationBody(req, {
@@ -176,9 +179,10 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       cpage: side.cpage,
       title,
       messages: conversation.messages,
+      groups,
       pagination,
       display,
-      pending: jobs?.isPending(conversation.id) ?? false,
+      pending,
       live: chat?.liveAnswer?.(conversation.id, req, 'html') ?? null,
       promptText: loaded.removedText ?? '',
       attachments: attachmentsOptions(req, conversation.settings, loaded.removedAttachments ?? []),

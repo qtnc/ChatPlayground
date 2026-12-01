@@ -125,7 +125,12 @@ accessibility checks". Run them only when the user asks.
   unchanged; our metadata (date, usage, cost, model…) is stripped upstream.
 - Error messages are displayed, never stored.
 - Stop or error: the unanswered user message is removed and its text put back in the textarea.
-- Future tools: consecutive same-role messages possible; group for display, keep separate in storage.
+- Display groups (step 25): storage keeps every message apart; the display
+  shows one message per exchange (`displayGroups()`: a user message alone,
+  a run of assistant / tool messages together). Every index seen by pages
+  and the browser (message-N, pagination, branch, `removedIndex`,
+  `messages` catch-up) is a display index; storage indexes stay in
+  chat.js. Pushes carry `storedCount` (tool rounds grow the last message).
 - Conversation UUID (created at first message) doubles as session id for prompt caching.
 - Settings stored per conversation; a new conversation inherits the last used ones.
 - Title = first words of the first message; optional generated title
@@ -323,6 +328,23 @@ accessibility checks". Run them only when the user asks.
   blocks (`data-blocks`) and never re-renders. Replaced by the stored
   message at the end (user's first choice). On = focus never moves
   (`focusOnAnswer` forced to `never`); no announcement at the start.
+- Workspace and tools (step 25): one shared workspace ("default" id
+  passed everywhere for step 28), only through `server/workspace.js`
+  (name rules, case-insensitive NFC lookup, limits, version hash, one
+  lock) over storage primitives. Setting `workspaceAccess` none | read |
+  write (parameters dialog, fieldset "Access"; tools sent only for a
+  model with `tools`, stored value kept otherwise). Tools in
+  `server/tools.js`; a fixed paragraph is added to the system prompt
+  sent (never stored), no file list. Loop in chat.js: each round
+  (assistant with `tool_calls` + one `{role: "tool", tool_call_id,
+  content, tool: {name, action, error}}` per call) stored at once and
+  pushed as `round`; stop checked between calls (not run = error
+  result) and rounds; last round (`maxToolRounds`) sent with
+  `tool_choice: "none"`; tool calls not run are removed from a stored
+  answer. Error / stop after a round: question and rounds kept, nothing
+  back in the textarea, "No final answer" notice. Actions shown in a
+  collapsed `<details>` "Actions (N)" before the content; stats summed
+  with "Requests: N". `workspace` pushed to every socket on a change.
 - Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
   `maxMessageLength`, `maxTitleLength` (characters),
   `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`

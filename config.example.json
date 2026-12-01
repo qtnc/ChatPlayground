@@ -42,5 +42,11 @@
   "codeBlockOpenLines": 20,
   "syntaxHighlight": true,
   "maxGeneratedFileSize": 20971520,
-  "resendGeneratedFiles": true
+  "resendGeneratedFiles": true,
+  "maxWorkspaceFiles": 100,
+  "maxWorkspaceSize": 104857600,
+  "maxWorkspaceFileSize": 10485760,
+  "maxToolRounds": 10,
+  "maxToolReadChars": 50000,
+  "maxSearchResults": 50
 }

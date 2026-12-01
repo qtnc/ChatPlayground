@@ -7,24 +7,28 @@
 //   <div class="message message-<role>" id="message-N">
 //     <h2>N. Your message | Assistant, date</h2>  (omitted in a continued group)
 //     [assistant] <details class="reasoning"> (reasoning, collapsed)
+//     [tools] <details class="tool-actions"> "Actions (N)": one line per tool call
 //     <div class="message-content markdown"> (user messages: line breaks kept;
 //       assistant messages: ```buttons blocks become suggested replies)
 //     [attachments] <div class="message-attachments"> "Attached files (N)" and
 //       a list: link to the file (download), kind and size, small image
 //     <details class="message-details"> "Details of message N": copy button
 //       (shown by app.js), "Create a branch from message N" form, [assistant] model, system prompt, and a list:
-//       tokens, cost, duration
+//       tokens, cost, duration (summed over the requests of a tool loop)
 // data-source holds the Markdown source (copy, text restored on stop);
 // data-attachments the attached files (JSON, restored on stop).
 //
-// Consecutive messages of the same role (possible later with tools) form one
-// display group: only the first one has a heading; storage keeps them apart.
-// A group never spans two pages (the first message of a page has a heading).
+// Display groups (step 25): storage keeps every message apart, the display
+// shows one message per exchange. A user message is a group of its own; a
+// run of other messages (assistant rounds with tool_calls, tool results,
+// final answer) is one group. Indexes seen by pages, the browser
+// (message-N, pagination, branch form) are display indexes (0-based group
+// numbers); storage indexes stay in chat.js / storage.
 
 import { html, raw } from './html.js';
 import { renderMarkdown, renderCompleteBlocks } from '../markdown.js';
 import { normalizeUsage } from '../llm.js';
-import { clientAttachment } from '../attachments.js';
+import { clientAttachment, formatSize } from '../attachments.js';
 import { audioTranscript } from '../generated.js';
 
 /** Display options from the server config. */
@@ -70,12 +74,131 @@ export function pageOfIndex(index, perPage) {
   return Math.floor(index / perPage) + 1;
 }
 
-/** True if the message at `index` continues the group of the previous one. */
-export function isContinued(messages, index, perPage = Infinity) {
-  if (index <= 0) return false;
-  const previous = messages[index - 1];
-  if (!previous || previous.role !== messages[index]?.role) return false;
-  return pageOfIndex(index - 1, perPage) === pageOfIndex(index, perPage);
+/**
+ * Display groups of stored messages (see the top of this file).
+ * @returns {Array<{start: number, end: number}>} storage ranges [start, end)
+ */
+export function displayGroups(messages) {
+  const groups = [];
+  (messages ?? []).forEach((m, i) => {
+    const last = groups.at(-1);
+    if (m?.role !== 'user' && last && messages[last.start]?.role !== 'user') last.end = i + 1;
+    else groups.push({ start: i, end: i + 1 });
+  });
+  return groups;
+}
+
+/** Number of displayed messages. */
+export const displayCount = (messages) => displayGroups(messages).length;
+
+/** Display index of the group holding the stored message at `storageIndex` (-1 if none). */
+export function displayIndexOf(messages, storageIndex) {
+  return displayGroups(messages).findIndex((g) => storageIndex >= g.start && storageIndex < g.end);
+}
+
+/** The assistant message asked for tool calls (executed: followed by their results). */
+const hasToolCalls = (m) => m?.role === 'assistant' && Array.isArray(m.raw?.tool_calls) && m.raw.tool_calls.length > 0 && !m.incomplete;
+
+const sumOf = (values) => {
+  const known = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
+  return known.length ? known.reduce((a, b) => a + b, 0) : null;
+};
+
+/** Usage of several requests, summed (raw field names, as stored). */
+function sumUsage(messages) {
+  const usages = messages.map((m) => m.usage).filter((u) => u && typeof u === 'object');
+  if (!usages.length) return null;
+  const pick = (f) => sumOf(usages.map(f)) ?? undefined;
+  return {
+    prompt_tokens: pick((u) => u.prompt_tokens),
+    completion_tokens: pick((u) => u.completion_tokens),
+    total_tokens: pick((u) => u.total_tokens),
+    prompt_tokens_details: { cached_tokens: pick((u) => u.prompt_tokens_details?.cached_tokens), cache_write_tokens: pick((u) => u.prompt_tokens_details?.cache_write_tokens) },
+    completion_tokens_details: { reasoning_tokens: pick((u) => u.completion_tokens_details?.reasoning_tokens) },
+  };
+}
+
+/**
+ * The message displayed for a group of stored messages: the message itself
+ * for a user message or a plain answer; for a tool loop, one assistant
+ * message holding the texts and reasoning of every round, the actions
+ * (tool messages), the generated files, summed usage / cost / duration,
+ * `requests` (number of requests) and `unfinished` (no final answer:
+ * stopped or failed after some rounds, or still running).
+ */
+export function groupMessage(list) {
+  if (list.length === 1 && !hasToolCalls(list[0]) && list[0].role !== 'tool') return list[0];
+  const assistants = list.filter((m) => m.role === 'assistant');
+  const last = list.at(-1);
+  const final = last.role === 'assistant' && !hasToolCalls(last) ? last : null;
+  const main = final ?? assistants.at(-1) ?? {};
+  const texts = assistants.map((m) => contentText(m.raw?.content)).filter((t) => t.trim());
+  const reasonings = assistants.map((m) => reasoningText(m)).filter(Boolean);
+  const raw = { ...(final?.raw ?? {}), content: texts.join('\n\n') };
+  delete raw.tool_calls;
+  delete raw.reasoning_details;
+  if (reasonings.length) raw.reasoning = reasonings.join('\n\n');
+  else delete raw.reasoning;
+  const merged = {
+    role: 'assistant',
+    date: main.date ?? last.date,
+    raw,
+    model: main.model,
+    provider: main.provider,
+    systemPromptName: main.systemPromptName,
+    usage: sumUsage(assistants),
+    cost: sumOf(assistants.map((m) => (typeof m.cost === 'number' ? m.cost : m.usage?.cost))),
+    durationMs: sumOf(assistants.map((m) => m.durationMs)) ?? undefined,
+    firstTokenMs: assistants[0]?.firstTokenMs,
+    generated: assistants.flatMap((m) => (Array.isArray(m.generated) ? m.generated : [])),
+    droppedFiles: sumOf(assistants.map((m) => m.droppedFiles)) ?? undefined,
+    actions: list.filter((m) => m.role === 'tool').map((m) => m.tool?.action ?? { tool: m.tool?.name ?? 'unknown' }),
+    requests: assistants.length,
+    unfinished: !final,
+  };
+  if (final?.incomplete) merged.incomplete = final.incomplete;
+  if (merged.cost === null) delete merged.cost;
+  return merged;
+}
+
+/** Key of the failure text of a tool ("Edit of {file} failed"). */
+const FAILED_KEYS = new Set(['list_files', 'read_file', 'search_files', 'get_datetime', 'write_file', 'append_file', 'edit_file', 'rename_file', 'delete_file']);
+
+/** One line of the "Actions" list (plain text). */
+export function actionText(ctx, action) {
+  const a = action ?? {};
+  const file = a.file ?? '?';
+  if (a.error) {
+    const what = FAILED_KEYS.has(a.tool) ? ctx.t(`actions.failed.${a.tool}`, { file }) : ctx.t('actions.failed.unknown', { tool: a.tool ?? '?' });
+    const reasonKey = `actions.error.${a.error}`;
+    const reason = ctx.t(reasonKey, { n: a.count ?? '?' });
+    return ctx.t('actions.failedLine', { what, reason: reason === reasonKey ? a.error : reason });
+  }
+  const n = (v) => formatNumber(ctx, v ?? 0);
+  switch (a.tool) {
+    case 'list_files': return a.pattern ? ctx.t('actions.listPattern', { pattern: a.pattern, n: n(a.count) }) : ctx.t('actions.list', { n: n(a.count) });
+    case 'read_file': return a.total ? ctx.t('actions.read', { file, from: n(a.from), to: n(a.to), total: n(a.total) }) : ctx.t('actions.readEmpty', { file });
+    case 'search_files': return ctx.t(a.more ? 'actions.searchMore' : 'actions.search', { query: a.query ?? '', n: n(a.count) });
+    case 'get_datetime': return ctx.t('actions.datetime');
+    case 'write_file': return ctx.t(a.created ? 'actions.create' : 'actions.write', { file, size: formatSize(ctx, a.size ?? 0) });
+    case 'append_file': return ctx.t('actions.append', { file, size: formatSize(ctx, a.added ?? 0) });
+    case 'edit_file': return ctx.t(a.count === 1 ? 'actions.editOne' : 'actions.edit', { file, n: n(a.count) });
+    case 'rename_file': return ctx.t('actions.rename', { file, newFile: a.newFile ?? '?' });
+    case 'delete_file': return ctx.t('actions.delete', { file });
+    default: return ctx.t('actions.unknown', { tool: a.tool ?? '?' });
+  }
+}
+
+/** "Actions (N)" of a tool loop, collapsed. */
+function renderActions(ctx, actions, index) {
+  if (!Array.isArray(actions) || !actions.length) return '';
+  return html`<details class="tool-actions" id="message-${index}-actions">
+<summary>${ctx.t('actions.title', { n: actions.length })}</summary>
+<ul>
+${actions.map((a) => html`<li${a.error ? html` class="action-failed"` : ''}>${actionText(ctx, a)}</li>
+`)}</ul>
+</details>
+`;
 }
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -164,6 +287,7 @@ export function messageStats(ctx, message) {
   if (cost !== null && Number.isFinite(cost)) list.push(ctx.t('stats.cost', { cost: formatCost(ctx, cost) }));
   if (typeof message.durationMs === 'number') list.push(ctx.t('stats.duration', { seconds: formatSeconds(ctx, message.durationMs) }));
   if (typeof message.firstTokenMs === 'number') list.push(ctx.t('stats.firstToken', { seconds: formatSeconds(ctx, message.firstTokenMs) }));
+  if (Number.isInteger(message.requests) && message.requests > 1) list.push(ctx.t('stats.requests', { n: formatNumber(ctx, message.requests) }));
   return { info, list };
 }
 
@@ -277,36 +401,32 @@ ${items}</ul>
  * @param {number} index position in the conversation (0-based)
  * @param {object} [options]
  * @param {boolean} [options.showReasoning] display returned reasoning
- * @param {boolean} [options.continued] continues the group of the previous
- *   message: no heading (the message itself is the focus target)
  * @param {string|null} [options.conversationId] adds the "Create a branch
  *   from message N" form (POST /c/<id>/branch)
+ * @param {boolean} [options.inProgress] a tool loop still running: no
+ *   "no final answer" notice
  */
-export function renderMessage(ctx, message, index, { showReasoning = true, continued = false, conversationId = null, code = {} } = {}) {
+export function renderMessage(ctx, message, index, { showReasoning = true, conversationId = null, code = {}, inProgress = false } = {}) {
   const role = message.role === 'user' ? 'user' : 'assistant';
   const text = messageText(message);
   const reasoning = role === 'assistant' && showReasoning ? reasoningText(message) : null;
   const { info, list } = messageStats(ctx, message);
-  const date = formatDate(ctx, message.date);
   const attachments = Array.isArray(message.attachments) && message.attachments.length ? message.attachments : null;
-  const heading = continued
-    ? ''
-    : html`<h2 id="message-${index}-heading" tabindex="-1">${messageHeading(ctx, message, index)}</h2>
+  const heading = html`<h2 id="message-${index}-heading" tabindex="-1">${messageHeading(ctx, message, index)}</h2>
 `;
-  // A continued message has no heading: its date goes in the details.
-  const continuedDate = continued && date
-    ? html`<p><time datetime="${message.date}">${date}</time></p>
+  const unfinished = role === 'assistant' && message.unfinished && !inProgress
+    ? html`<p class="notice message-unfinished">${ctx.t('message.noFinalAnswer')}</p>
 ` : '';
-  return html`<div class="message message-${role}${continued ? ' message-continued' : ''}" id="message-${index}" data-index="${index}" data-role="${role}" data-source="${text}"${attachments ? html` data-attachments="${JSON.stringify(attachments.map((a) => clientAttachment(ctx, a)))}"` : ''}${continued ? html` tabindex="-1"` : ''}>
-${heading}${role === 'assistant' && message.incomplete ? html`<p class="notice message-incomplete">${ctx.t(message.incomplete === 'stopped' ? 'message.incompleteStopped' : 'message.incompleteError')}</p>
+  return html`<div class="message message-${role}" id="message-${index}" data-index="${index}" data-role="${role}" data-source="${text}"${attachments ? html` data-attachments="${JSON.stringify(attachments.map((a) => clientAttachment(ctx, a)))}"` : ''}>
+${heading}${unfinished}${role === 'assistant' && message.incomplete ? html`<p class="notice message-incomplete">${ctx.t(message.incomplete === 'stopped' ? 'message.incompleteStopped' : 'message.incompleteError')}</p>
 ` : ''}${reasoning ? html`<details class="reasoning">
 <summary>${ctx.t('message.reasoning')}</summary>
 <div class="reasoning-content markdown">${raw(renderMarkdown(reasoning, { code: codeOptions(ctx, code, `message-${index + 1}-reasoning-code`) }))}</div>
 </details>
-` : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null, code: codeOptions(ctx, code, `message-${index + 1}-code`) }))}</div>
+` : ''}${role === 'assistant' ? renderActions(ctx, message.actions, index) : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null, code: codeOptions(ctx, code, `message-${index + 1}-code`) }))}</div>
 ${renderAttachments(ctx, attachments, index, conversationId)}${role === 'assistant' ? renderGenerated(ctx, message, index, conversationId) : ''}<details class="message-details">
 <summary>${ctx.t('message.details', { n: index + 1 })}</summary>
-${continuedDate}<div class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button>
+<div class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button>
 ${conversationId ? html`<form class="branch-form" method="post" action="/c/${conversationId}/branch"><input type="hidden" name="index" value="${index}"><button type="submit" class="branch-button">${ctx.t('message.branch', { n: index + 1 })}</button></form>
 ` : ''}</div>
 ${info.map((line) => html`<p class="message-info">${line}</p>
@@ -362,11 +482,13 @@ export function renderLiveBlocks(ctx, texts, index, from = { content: 0, reasoni
  * Assistant, answer in progress", reasoning <details> (only once it has a
  * complete block), content. data-blocks = number of blocks shown (app.js
  * appends the next ones). Replaced by the stored message at the end.
+ * After a tool round (options.continued: message N is already shown with
+ * its actions) the block has no heading of its own.
  */
 export function renderLiveMessage(ctx, texts, index, options = {}) {
   const { content, reasoning } = renderLiveBlocks(ctx, texts, index, undefined, options);
-  return html`<div class="message message-assistant message-live" id="answer-in-progress" data-index="${index}">
-<h2 id="answer-in-progress-heading" tabindex="-1">${ctx.t('message.headingLive', { n: index + 1, role: ctx.t('message.assistant') })}</h2>
+  return html`<div class="message message-assistant message-live" id="answer-in-progress" data-index="${index}"${options.continued ? html` data-continued="true"` : ''}>
+${options.continued ? '' : html`<h2 id="answer-in-progress-heading" tabindex="-1">${ctx.t('message.headingLive', { n: index + 1, role: ctx.t('message.assistant') })}</h2>`}
 <details class="reasoning"${reasoning.blocks.length ? '' : html` hidden`}>
 <summary>${ctx.t('message.reasoningLive')}</summary>
 <div class="reasoning-content markdown" data-blocks="${reasoning.blocks.length}">${raw(reasoning.blocks.join(''))}</div>
@@ -377,22 +499,29 @@ export function renderLiveMessage(ctx, texts, index, options = {}) {
 }
 
 /**
- * Message at `index` of a conversation, grouped with its predecessor if needed.
- * @param {object} [options] displayOptions() + conversationId (branch form)
+ * Displayed message at display index `index` (see displayGroups).
+ * @param {Array} messages stored messages
+ * @param {object} [options] displayOptions() + conversationId (branch
+ *   form), groups (displayGroups(messages), computed when absent),
+ *   inProgress (a tool loop still running: applies to the last group)
  */
 export function renderMessageAt(ctx, messages, index, options = {}) {
-  return renderMessage(ctx, messages[index], index, {
+  const groups = options.groups ?? displayGroups(messages);
+  const g = groups[index];
+  if (!g) return '';
+  return renderMessage(ctx, groupMessage(messages.slice(g.start, g.end)), index, {
     showReasoning: options.showReasoning,
     conversationId: options.conversationId ?? null,
-    continued: isContinued(messages, index, options.perPage),
     code: options.code,
+    inProgress: Boolean(options.inProgress) && index === groups.length - 1,
   });
 }
 
-/** Messages allMessages[start..end) (one page). */
+/** Displayed messages [start..end) (one page), display indexes. */
 export function renderMessages(ctx, allMessages, start, end, options = {}) {
+  const groups = options.groups ?? displayGroups(allMessages);
   const out = [];
-  for (let i = start; i < end; i++) out.push(renderMessageAt(ctx, allMessages, i, options));
+  for (let i = start; i < Math.min(end, groups.length); i++) out.push(renderMessageAt(ctx, allMessages, i, { ...options, groups }));
   return out;
 }
 

@@ -14,7 +14,7 @@ const TOKEN_FIELDS = ['promptTokens', 'completionTokens', 'cachedTokens', 'cache
  * @param {object|null} [options.titleUsage] conversation.titleUsage (title
  *   generation requests): its cost is added to the cost, nothing else
  * @returns {{
- *   answers: number,
+ *   answers: number, requests: number (upstream requests: tool rounds count),
  *   promptTokens: number|null, completionTokens: number|null,
  *   cachedTokens: number|null, cacheWriteTokens: number|null,
  *   reasoningTokens: number|null,
@@ -24,7 +24,7 @@ const TOKEN_FIELDS = ['promptTokens', 'completionTokens', 'cachedTokens', 'cache
  *   title: {requests: number, cost: number|null}|null,
  * }}
  *   Token sums are null when no answer reported that value. cost is the sum
- *   of known costs (null if none is known); costUnknown counts the answers
+ *   of known costs (null if none is known); costUnknown counts the requests
  *   without a cost (+1 when a title request cost is unknown). title: title
  *   generation requests and their cost (included in cost), null if none. models: in order of first use. context: prompt +
  *   completion tokens of the last answer reporting usage (what the next
@@ -33,6 +33,7 @@ const TOKEN_FIELDS = ['promptTokens', 'completionTokens', 'cachedTokens', 'cache
 export function conversationTotals(messages, { contextLength = null, titleUsage = null } = {}) {
   const totals = {
     answers: 0,
+    requests: 0,
     promptTokens: null,
     completionTokens: null,
     cachedTokens: null,
@@ -46,9 +47,19 @@ export function conversationTotals(messages, { contextLength = null, titleUsage 
   };
   const byModel = new Map();
   let last = null;
+  let previousRole = null;
+  let answerModels = new Set(); // models of the current answer (counted once per answer)
   for (const message of messages ?? []) {
-    if (message?.role !== 'assistant') continue;
-    totals.answers++;
+    const role = message?.role;
+    const startsAnswer = role !== 'user' && (previousRole === null || previousRole === 'user');
+    previousRole = role;
+    // Displayed answers: an answer and its tool rounds count once (step 25).
+    if (startsAnswer) {
+      totals.answers++;
+      answerModels = new Set();
+    }
+    if (role !== 'assistant') continue;
+    totals.requests++;
     const u = normalizeUsage(message.usage);
     if (u) {
       for (const field of TOKEN_FIELDS) {
@@ -62,7 +73,8 @@ export function conversationTotals(messages, { contextLength = null, titleUsage 
     const cost = typeof message.cost === 'number' && Number.isFinite(message.cost) ? message.cost : u?.cost ?? null;
     if (cost === null) totals.costUnknown++;
     else totals.cost = (totals.cost ?? 0) + cost;
-    if (typeof message.model === 'string' && message.model) {
+    if (typeof message.model === 'string' && message.model && !answerModels.has(message.model)) {
+      answerModels.add(message.model);
       const entry = byModel.get(message.model);
       if (entry) entry.count++;
       else {

@@ -502,7 +502,11 @@
     let conversationId = main.getAttribute('data-conversation-id') || null;
     let waiting = !stopButton.hidden;
     let sending = false;
+    // Displayed messages (an answer and its tool rounds are one) and stored
+    // messages (changes when a tool round is added to the last one).
     let messageCount = Number(messagesEl.dataset.messageCount) || 0;
+    let storedCount = Number(messagesEl.dataset.storedCount) || 0;
+    const setStoredCount = (n) => { if (typeof n === 'number') storedCount = n; };
     const page = Number(messagesEl.dataset.page) || 1;
     const perPage = Number(messagesEl.dataset.perPage) || 20;
     const pageOf = (index) => Math.floor(index / perPage) + 1;
@@ -602,18 +606,31 @@
     }
 
     /**
-     * Append a rendered message if it belongs to the displayed page.
+     * Append a rendered message if it belongs to the displayed page. With
+     * replace, a message already shown is replaced (an answer whose tool
+     * rounds go on); a focus inside it moves to the new heading.
      * @returns {HTMLElement|null} element to focus: the message heading, or
      *   the link to the page holding it
      */
-    function insertMessage(index, htmlText) {
+    function insertMessage(index, htmlText, { replace = false } = {}) {
       if (pageOf(index) !== page) return showNewMessagesNotice(pageOf(index));
       let el = document.getElementById(`message-${index}`);
-      if (!el) {
-        messagesEl.insertAdjacentHTML('beforeend', htmlText);
+      if (el && replace) {
+        const hadFocus = el.contains(document.activeElement);
+        const openDetails = new Set([...el.querySelectorAll('details[id][open]')].map((d) => d.id));
+        el.insertAdjacentHTML('afterend', htmlText);
+        el.remove();
+        el = document.getElementById(`message-${index}`);
+        // Collapsible parts the user opened stay open.
+        for (const id of openDetails) document.getElementById(id)?.setAttribute('open', '');
+        if (hadFocus) el?.querySelector(':scope > h2')?.focus();
+      } else if (!el) {
+        const live = liveBlock();
+        // Before the answer being streamed (it always comes last).
+        if (live) live.insertAdjacentHTML('beforebegin', htmlText);
+        else messagesEl.insertAdjacentHTML('beforeend', htmlText);
         el = document.getElementById(`message-${index}`);
       }
-      // A message continuing a display group has no heading: focus the message.
       return el ? (el.querySelector(':scope > h2') ?? el) : null;
     }
 
@@ -641,15 +658,21 @@
       return document.getElementById('answer-in-progress');
     }
 
-    function createLiveBlock(index) {
+    /**
+     * Block of the answer being streamed. After a tool round (continued),
+     * message N is already shown with its actions: no heading of its own.
+     */
+    function createLiveBlock(index, continued = false) {
       const el = document.createElement('div');
       el.className = 'message message-assistant message-live';
       el.id = 'answer-in-progress';
       el.dataset.index = String(index);
+      if (continued) el.dataset.continued = 'true';
       const h2 = document.createElement('h2');
       h2.id = 'answer-in-progress-heading';
       h2.tabIndex = -1;
       h2.textContent = t('liveHeading', { n: index + 1 });
+      if (continued) h2.hidden = true;
       const details = document.createElement('details');
       details.className = 'reasoning';
       details.hidden = true;
@@ -682,13 +705,13 @@
     function applyLive(live) {
       if (!live || pageOf(live.index) !== page) return;
       let el = liveBlock();
-      if (el && Number(el.dataset.index) !== live.index) {
+      if (el && (Number(el.dataset.index) !== live.index || (el.dataset.continued === 'true') !== Boolean(live.continued))) {
         el.remove();
         el = null;
       }
       if (!el) {
         if (!live.content?.blocks?.length && !live.reasoning?.blocks?.length) return;
-        el = createLiveBlock(live.index);
+        el = createLiveBlock(live.index, Boolean(live.continued));
       }
       if (appendBlocks(el.querySelector('.reasoning-content'), live.reasoning)) {
         el.querySelector('details.reasoning').hidden = false;
@@ -880,6 +903,7 @@
     connection.on('userMessage', (msg) => {
       if (!mine(msg)) return;
       setMessageCount(Math.max(messageCount, msg.messageCount));
+      setStoredCount(msg.storedCount);
       removeErrors();
       insertMessage(msg.index, msg.html);
       setWaiting(true);
@@ -890,12 +914,24 @@
       if (mine(msg) && msg.titleGenerated) refreshTotals();
     });
 
+    // A tool round was stored: the answer (still in progress) is shown or
+    // replaced with its actions so far. No announcement, no focus move.
+    connection.on('round', (msg) => {
+      if (!mine(msg)) return;
+      setMessageCount(Math.max(messageCount, msg.messageCount));
+      setStoredCount(msg.storedCount);
+      const liveHadFocus = removeLive();
+      const target = insertMessage(msg.index, msg.html, { replace: true });
+      if (liveHadFocus) target?.focus();
+    });
+
     connection.on('answer', (msg) => {
       if (!mine(msg)) return;
       setMessageCount(Math.max(messageCount, msg.messageCount));
+      setStoredCount(msg.storedCount);
       setWaiting(false);
       const liveHadFocus = removeLive();
-      const target = insertMessage(msg.index, msg.html);
+      const target = insertMessage(msg.index, msg.html, { replace: true });
       if (liveHadFocus) target?.focus(); // the focus was in the replaced block
       refreshTotals();
       if (msg.errorHtml) {
@@ -924,6 +960,9 @@
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
       const liveHadFocus = removeLive();
       setMessageCount(msg.messageCount);
+      setStoredCount(msg.storedCount);
+      // Tool rounds kept: the answer is shown without its "in progress" state.
+      if (msg.groupHtml) insertMessage(msg.index, msg.groupHtml, { replace: true });
       setWaiting(false);
       restoreText(msg.text, msg.attachments);
       if (liveHadFocus) prompt.focus();
@@ -934,7 +973,9 @@
       if (!mine(msg)) return;
       if (msg.removedIndex !== null) removeMessage(msg.removedIndex);
       if (typeof msg.messageCount === 'number') setMessageCount(msg.messageCount);
+      setStoredCount(msg.storedCount);
       const liveHadFocus = removeLive();
+      if (msg.groupHtml) insertMessage(msg.index, msg.groupHtml, { replace: true });
       setWaiting(false);
       restoreText(msg.text, msg.attachments);
       removeErrors();
@@ -951,17 +992,26 @@
       const wasWaiting = waiting;
       let target = null;
       let answered = false;
-      if (state.messageCount > messageCount) {
+      // Messages added meanwhile, or tool rounds added to the last one
+      // (stored count changed): fetched again from the last one shown.
+      const grown = state.messageCount === messageCount && typeof state.storedCount === 'number' && state.storedCount !== storedCount;
+      if (state.messageCount > messageCount || (grown && messageCount > 0)) {
         try {
-          const reply = await connection.request('messages', { conversationId, from: messageCount });
+          const from = grown || state.storedCount !== storedCount ? Math.max(0, messageCount - 1) : messageCount;
+          const reply = await connection.request('messages', { conversationId, from });
           for (const item of reply.items) {
-            const el = insertMessage(item.index, item.html);
-            if (item.role === 'assistant') {
+            const known = item.index < messageCount;
+            const el = insertMessage(item.index, item.html, { replace: known });
+            if (item.role === 'assistant' && !known) {
+              answered = true;
+              target = el;
+            } else if (item.role === 'assistant' && !state.pending && wasWaiting) {
               answered = true;
               target = el;
             }
           }
           setMessageCount(reply.messageCount);
+          setStoredCount(reply.storedCount);
           if (answered) refreshTotals();
         } catch {
           return; // connection lost again: the next hello retries
@@ -971,6 +1021,7 @@
         let removed = null;
         for (let i = messageCount - 1; i >= state.messageCount; i--) removed = removeMessage(i) ?? removed;
         setMessageCount(state.messageCount);
+        setStoredCount(state.storedCount);
         if (wasWaiting && !state.pending) restoreText(removed?.text ?? null, removed?.attachments);
       }
       setWaiting(state.pending);

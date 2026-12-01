@@ -45,8 +45,11 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   `streamToBrowser`, tested by the user with JAWS; 2026-11-30).
 - **Step 24 implemented** (generated titles, `titleModel`; 2026-11-30):
   mock tests and 3 real title requests done (Nemotron free), user test
-  pending. **Next**: step 25 (tool loop and workspace file tools), then
-  26 (workspace pages, to detail first). Real paid image and audio
+  pending.
+- **Step 25 implemented** (tool loop and workspace file tools,
+  2026-12-01): mock tests, browser check and one real request (free
+  Nemotron, 3 rounds) done; user test (JAWS) pending. **Next**: step 26 (workspace pages, to detail with the
+  user first). Real paid image and audio
   output tested on 2026-12-01 (see Progress log); large encrypted
   reasoning blocks now stored apart. Steps 25-28 revised with the user
   (2026-12-01).
@@ -988,6 +991,45 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   `workspaceAccess` in the parameters dialog, `get_datetime`; step 26
   "Save to my workspace"; new step 27 web / conversations / date with
   OpenRouter server tools; step 28 projects).
+- 2026-12-01 — Step 25 implemented. `server/workspace.js` (name rules,
+  case-insensitive NFC lookup, limits, content version = SHA-256 start,
+  one lock per workspace, `onChange`) over storage primitives
+  `listWorkspaceFiles` / `getWorkspaceFile` / `writeWorkspaceFile` /
+  `appendWorkspaceFile` / `renameWorkspaceFile` / `deleteWorkspaceFile`
+  (prefixed names instead of the plan's `listFiles`…; `<dataDir>/
+  workspace/<id>/<name>`, `isSafeFileName` checked again). `server/
+  tools.js`: definitions per access, `workspacePrompt`, `createToolRunner`
+  (results as short JSON or "Error: …" text; `action` metadata stored in
+  the tool message as `tool: {name, action, error}`); regex search run in
+  `vm` with a 2 s timeout (lines cut at 10 000 characters). Tool messages
+  stored as `{role: "tool", tool_call_id, content, date, tool}` (no
+  `raw`), sent as `{role, tool_call_id, content}`. Loop in
+  `chat.js` (`runTurn` / `storeRound`): each round stored at once and
+  pushed as `round`; tool calls not run (last round, no tools) are
+  removed from the stored answer (`ignoredToolCalls`) so the history
+  stays valid. Display: `displayGroups()` in views/messages.js; every
+  index seen by pages and sockets (message-N, pagination, branch form,
+  `messages` catch-up, `removedIndex`) is now a display index;
+  `storedCount` added to pushes / state / `data-stored-count` so the
+  client re-fetches a grown last message after a reconnection.
+  `isContinued` (same-role grouping) removed: two consecutive user
+  messages are now two displayed messages. Progressive display after a
+  round: the live block has no heading (`continued`). Totals: answers =
+  displayed answers, `requests` added (line shown when greater), a model
+  counted once per answer. No announcement per round (only the usual
+  "answer received"). Mock: `#tool-*` keywords (also `#tool-search`,
+  `#tool-date`, `#tool-fail` = HTTP 500 after a round), streamed
+  `tool_calls` deltas. Standard mode checked with the mock (`#strict`),
+  not against Groq. 230 tests. Browser check (mock): parameters
+  dialog, write/read round, actions list, stop between rounds.
+- 2026-12-01 — Step 25 real request (user's agreement), through the
+  app's code (chat + loop + tools, temporary data dir, OpenRouter,
+  streamed, raw mode): `nvidia/nemotron-3.5-lightning:free`, "create
+  hello.md ... read it back": 3 requests (1656/72, 1763/51, 1859/40
+  tokens): `write_file` (finish reason `tool_calls`, ids
+  `call-<uuid>`, arguments as a JSON string), `read_file` with offset 1
+  / limit 1, then a text answer quoting the line. Tool calls work in
+  Chat Completions, streamed, with our tool messages sent back.
 
 ## 0. Architecture overview
 
@@ -1995,14 +2037,14 @@ or stop, finished rounds are kept; no file list in the system prompt
 version history.
 
 Tasks:
-- [ ] Workspace storage through the storage interface (`listFiles`,
+- [x] Workspace storage through the storage interface (`listFiles`,
       `getFile`, `saveFile`, `appendFile`, `renameFile`, `deleteFile`),
       stored under `<dataDir>/workspace/`, never read directly by other
       modules. Each file has a version (content hash) returned by reads,
       for the conflict checks of step 26. Writes serialised (one lock
       for the workspace). Every function takes a workspace id
       ("default" for now) so step 28's projects need no migration.
-- [ ] Names: flat, letters (any script), digits, space, `-_.`, one
+- [x] Names: flat, letters (any script), digits, space, `-_.`, one
       extension from a whitelist; no `/`, `\`, `..`, leading dot,
       control characters, reserved Windows names; case-insensitive
       uniqueness (Windows). Two kinds (user decision 2026-12-01: images
@@ -2014,13 +2056,13 @@ Tasks:
       download or in `<img>` (never as a page of our origin: it may
       contain scripts). The text tools refuse binary files with a clear
       message ("photo.png is an image: it cannot be read as text").
-- [ ] Config (`DEFAULTS`, validation, `config.example.json`):
+- [x] Config (`DEFAULTS`, validation, `config.example.json`):
       `maxWorkspaceFiles` (default 100), `maxWorkspaceSize` (total,
       default 100 MB), `maxWorkspaceFileSize` (default 10 MB),
       `maxToolRounds` (default 10), `maxToolReadChars` (what one
       `read_file` returns, default 50 000), `maxSearchResults` (default
       50).
-- [ ] Setting `workspaceAccess` (user decision 2026-12-01): `none`
+- [x] Setting `workspaceAccess` (user decision 2026-12-01): `none`
       (default) | `read` | `write`, stored in the conversation settings
       and the last settings (new conversations inherit it). In the
       generation parameters dialog / page, in a fieldset "Access"
@@ -2029,7 +2071,7 @@ Tasks:
       when the selected model supports tools (`model.tools`); when it
       does not, tools are not sent (the stored value is kept, like
       parameters).
-- [ ] Tools (OpenAI function format, English descriptions; only
+- [x] Tools (OpenAI function format, English descriptions; only
       `list_files`, `read_file`, `search_files` in `read` mode):
       `list_files {pattern?}` → names, kinds, sizes, dates, and the
       limits left; `pattern` = simple glob (`*`, `?`, case-insensitive);
@@ -2055,13 +2097,13 @@ Tasks:
       Results: short JSON; errors as text the model can act on ("file
       not found", "old_text found 3 times", "limit reached: 100 files").
       Invalid JSON arguments = error result, not a crash.
-- [ ] Short fixed paragraph appended to the system prompt sent upstream
+- [x] Short fixed paragraph appended to the system prompt sent upstream
       (not to the stored snapshot) when tools are sent: there is a
       persistent workspace shared between conversations, call
       `list_files` to see it, read relevant files before answering,
       write long documents in parts (`write_file` then `append_file`),
       prefer `edit_file` for changes. No file list (user decision).
-- [ ] Tool loop in the job (`chat.js` / `llm.js`): when the answer has
+- [x] Tool loop in the job (`chat.js` / `llm.js`): when the answer has
       `tool_calls`, run them in order, store the assistant message
       (raw, with `tool_calls`) and one `role: "tool"` message per call
       (`tool_call_id`, content = result; our metadata: tool name, short
@@ -2071,9 +2113,9 @@ Tasks:
       tool calls. Each round is stored as soon as it is done (a page
       rendered meanwhile shows the rounds done so far plus the waiting
       state).
-- [ ] `assistantMessages: "standard"` already keeps `tool_calls` /
+- [x] `assistantMessages: "standard"` already keeps `tool_calls` /
       `tool_call_id`; check Groq-style answers too.
-- [ ] Error / stop after at least one finished round: the user message
+- [x] Error / stop after at least one finished round: the user message
       and the finished rounds are kept (user decision), the error or
       stopped notice is shown as today, the text is not put back in the
       textarea. Without any finished round: unchanged rule (message
@@ -2081,7 +2123,7 @@ Tasks:
       end with a `tool` message: the next request must still be valid
       (check with the mock and once for real); the interrupted-request
       repair on display must not remove these rounds.
-- [ ] Display: one displayed message per exchange (decision: group for
+- [x] Display: one displayed message per exchange (decision: group for
       display, keep separate in storage): H2 "N. assistant, date" for
       the group, reasoning, a collapsed `<details>` "Actions (3)" before
       the content, one line per tool call ("Listed the files", "Read
@@ -2092,18 +2134,18 @@ Tasks:
       branch indexes and totals count displayed messages; check every
       user of message indexes (`renderMessageAt`, pagination, branch,
       totals, copy source).
-- [ ] Branch copies the rounds (workspace files are shared, not copied).
-- [ ] Live notification `workspace` (published to all sockets) when a
+- [x] Branch copies the rounds (workspace files are shared, not copied).
+- [x] Live notification `workspace` (published to all sockets) when a
       file changes, for step 26's pages (no UI yet).
-- [ ] Mock: a model with `tools`; keywords `#tool-list`, `#tool-read`,
+- [x] Mock: a model with `tools`; keywords `#tool-list`, `#tool-read`,
       `#tool-write`, `#tool-append`, `#tool-edit`, `#tool-rename`,
       `#tool-delete`, `#tool-error` (bad arguments), `#tool-loop`
       (never stops: round limit) answering with `tool_calls`, then a
       final text answer summarising the tool results once they come
       back; `#slow` still works per round (stop between rounds).
-- [ ] Strings in both locales; README (what the tools do, cost: one
+- [x] Strings in both locales; README (what the tools do, cost: one
       request per round, shared workspace, no undo of deletions).
-- [ ] Tests: name validation and confinement, limits, each tool and its
+- [x] Tests: name validation and confinement, limits, each tool and its
       errors (binary files refused by the text tools, glob, search with
       and without regex, invalid regex, replace_all), read modes,
       get_datetime only with an access, loop and round limit, stop between rounds,

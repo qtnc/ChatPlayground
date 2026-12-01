@@ -7,6 +7,7 @@
 // <dataDir>/attachments/pending/<id>.{json,data}   uploaded, not sent yet
 // <dataDir>/attachments/<conversation>/<id>.{json,data}  sent with a message
 //   (.json: {id, name, type, size, kind, createdAt}; .data: the file bytes)
+// <dataDir>/workspace/<workspace id>/<name>   workspace files (step 25)
 //
 // Writes are atomic (temporary file + rename) and serialised per file.
 // An in-memory index of conversations (id, title, dates) is rebuilt from the
@@ -28,6 +29,14 @@ export class StorageError extends Error {
 
 /** Ids are UUIDs: also prevents path traversal through file names. */
 export const isValidId = (id) => typeof id === 'string' && UUID_RE.test(id);
+
+const WORKSPACE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/**
+ * Last line of defence for workspace file names (the full rules are in
+ * workspace.js): one path segment, no leading dot, no control characters.
+ */
+export const isSafeFileName = (name) => typeof name === 'string' && name.length > 0 && name.length <= 255
+  && !/[\\/:*?"<>|]/.test(name) && !/\p{Cc}/u.test(name) && !name.startsWith('.') && name !== '..';
 
 const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -347,6 +356,90 @@ export class JsonFileStorage {
       removed++;
     }
     return removed;
+  }
+
+  // ---- workspace files (step 25) ----
+
+  /** Directory of a workspace. */
+  workspaceDir(workspaceId) {
+    if (typeof workspaceId !== 'string' || !WORKSPACE_ID_RE.test(workspaceId)) throw new StorageError(`Invalid workspace id: ${workspaceId}`);
+    return path.join(this.dataDir, 'workspace', workspaceId);
+  }
+
+  /** Path of a workspace file; names are checked again here (confinement). */
+  workspaceFile(workspaceId, name) {
+    if (!isSafeFileName(name)) throw new StorageError(`Invalid workspace file name: ${name}`);
+    return path.join(this.workspaceDir(workspaceId), name);
+  }
+
+  async listWorkspaceFiles(workspaceId) {
+    const dir = this.workspaceDir(workspaceId);
+    const out = [];
+    for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isFile() || !isSafeFileName(entry.name)) continue; // temporary files start with a dot
+      const stat = await fs.stat(path.join(dir, entry.name)).catch(() => null);
+      if (stat) out.push({ name: entry.name, size: stat.size, updatedAt: stat.mtime.toISOString() });
+    }
+    return out;
+  }
+
+  async getWorkspaceFile(workspaceId, name) {
+    const file = this.workspaceFile(workspaceId, name);
+    try {
+      const [data, stat] = await Promise.all([fs.readFile(file), fs.stat(file)]);
+      return { name, size: data.length, updatedAt: stat.mtime.toISOString(), data };
+    } catch (err) {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    }
+  }
+
+  async writeWorkspaceFile(workspaceId, name, data) {
+    if (!Buffer.isBuffer(data)) throw new StorageError('Workspace file data must be a Buffer');
+    const file = this.workspaceFile(workspaceId, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await this.serialise(file, async () => {
+      const tmp = path.join(path.dirname(file), `.${randomUUID()}.tmp`);
+      await fs.writeFile(tmp, data);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await fs.rename(tmp, file);
+          return;
+        } catch (err) {
+          if (!RETRYABLE.has(err.code) || attempt >= 5) {
+            await fs.rm(tmp, { force: true });
+            throw err;
+          }
+          await sleep(20 * (attempt + 1));
+        }
+      }
+    });
+  }
+
+  async appendWorkspaceFile(workspaceId, name, data) {
+    if (!Buffer.isBuffer(data)) throw new StorageError('Workspace file data must be a Buffer');
+    const file = this.workspaceFile(workspaceId, name);
+    await this.serialise(file, () => fs.appendFile(file, data));
+  }
+
+  async renameWorkspaceFile(workspaceId, name, newName) {
+    const from = this.workspaceFile(workspaceId, name);
+    const to = this.workspaceFile(workspaceId, newName);
+    await this.serialise(from, async () => {
+      // Case-only change on a case-insensitive file system: through a temporary name.
+      const tmp = path.join(path.dirname(from), `.${randomUUID()}.tmp`);
+      await fs.rename(from, tmp);
+      try {
+        await fs.rename(tmp, to);
+      } catch (err) {
+        await fs.rename(tmp, from).catch(() => {});
+        throw err;
+      }
+    });
+  }
+
+  async deleteWorkspaceFile(workspaceId, name) {
+    return this.removeFile(this.workspaceFile(workspaceId, name));
   }
 
   // ---- misc ----

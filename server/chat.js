@@ -1,5 +1,10 @@
 // Chat logic: storing the user message, running the upstream request as a
 // job, storing the answer, or removing the user message on stop/error.
+// Tool loop (step 25): when the answer asks for tool calls they are run,
+// the round (assistant message + one tool message per call) is stored at
+// once and the request is sent again, at most maxToolRounds times.
+// Indexes given to pages and sockets are display indexes (one displayed
+// message per exchange, see views/messages.js); storage indexes stay here.
 // Independent of sockets: results are pushed through notify(), which sends a
 // message (built per socket, for its language) to every socket subscribed to
 // the conversation.
@@ -7,6 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   renderMessageAt, renderError, displayOptions, liveTexts, liveBlockCounts, renderLiveBlocks, renderLiveMessage,
+  displayGroups, displayCount, displayIndexOf,
 } from './views/messages.js';
 import { LlmError } from './llm.js';
 import { layoutTitle, conversationOptionsLabel } from './views/layout.js';
@@ -18,6 +24,26 @@ import { isValidId } from './storage/index.js';
 import { extractGenerated } from './generated.js';
 import { DEFAULTS } from './config.js';
 import { createTitler, addTitleUsage, AUTO_TITLE_MAX_LENGTH } from './titles.js';
+import { createWorkspace, DEFAULT_WORKSPACE } from './workspace.js';
+import { createToolRunner, toolDefinitions, workspacePrompt, notRunResult } from './tools.js';
+
+/**
+ * Tool calls of an answer that can be run (a function name). Calls without
+ * an id get one (written into the message, so the stored assistant message
+ * and the tool results match).
+ */
+export function toolCallsOf(message) {
+  if (!Array.isArray(message?.tool_calls)) return [];
+  return message.tool_calls.filter((call, i) => {
+    if (!call || typeof call !== 'object' || typeof call.function?.name !== 'string' || !call.function.name) return false;
+    if (typeof call.id !== 'string' || !call.id) call.id = `call_${i}_${randomUUID().slice(0, 8)}`;
+    if (!call.type) call.type = 'function';
+    return true;
+  });
+}
+
+/** Number of displayed answers (groups that are not a user message). */
+const answerCount = (messages) => displayGroups(messages).filter((g) => messages[g.start].role !== 'user').length;
 
 /**
  * Output modalities to ask for: only for a model listing image output
@@ -92,7 +118,7 @@ async function releaseOf(storage, conversationId, message) {
 const storedAttachment = ({ id, name, type, size, kind }) => ({ id, name, type, size, kind });
 
 export function defaultSettings(config) {
-  return { model: config.defaultModel, temperature: null, maxTokens: null, reasoningEffort: null };
+  return { model: config.defaultModel, temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none' };
 }
 
 /**
@@ -104,8 +130,12 @@ export function defaultSettings(config) {
  * @param {(conversationId: string, build: (ctx) => object) => void} deps.notify
  * @param {{peek(id): object|null}} [deps.models] models in memory: parameters
  *   the model does not accept are not sent
+ * @param {(message: object) => void} [deps.notifyAll] message for every
+ *   socket (workspace changes)
+ * @param {object} [deps.workspace] createWorkspace() instance (created here
+ *   when absent)
  */
-export function createChat({ config, storage, jobs, llm, notify, models = null }) {
+export function createChat({ config, storage, jobs, llm, notify, models = null, notifyAll = () => {}, workspace: givenWorkspace = null }) {
   const display = displayOptions(config);
   const locks = new Map(); // conversationId -> tail promise
   const finishing = new Set(); // promises of jobs not fully handled yet
@@ -122,6 +152,13 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   const live = new Map();
   const titler = createTitler({ config, llm, models });
   const titleRequests = new Set(); // AbortControllers of running title requests
+  const maxToolRounds = config.maxToolRounds ?? DEFAULTS.maxToolRounds;
+  // Workspace changes (model tools now, pages in step 26) are pushed to
+  // every socket.
+  const workspace = givenWorkspace ?? createWorkspace({
+    storage, config, onChange: (change) => notifyAll({ type: 'workspace', ...change }),
+  });
+  const toolRunner = createToolRunner({ workspace, config });
 
   /** New output of a streamed answer: publish at most every liveInterval. */
   function progress(id, message) {
@@ -150,7 +187,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     const cache = new Map(); // rendered once per language
     notify(id, (ctx) => {
       if (!cache.has(ctx.locale)) cache.set(ctx.locale, renderLiveBlocks(ctx, texts, entry.index, from, display));
-      return { type: 'partial', conversationId: id, index: entry.index, ...cache.get(ctx.locale) };
+      return { type: 'partial', conversationId: id, index: entry.index, continued: entry.continued, ...cache.get(ctx.locale) };
     });
   }
 
@@ -174,9 +211,9 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     if (as === 'html') {
       const counts = liveBlockCounts(texts, display);
       if (!counts.content && !counts.reasoning) return null;
-      return { index: entry.index, html: renderLiveMessage(ctx, texts, entry.index, display) };
+      return { index: entry.index, html: renderLiveMessage(ctx, texts, entry.index, { ...display, continued: entry.continued }) };
     }
-    return { index: entry.index, ...renderLiveBlocks(ctx, texts, entry.index, undefined, display) };
+    return { index: entry.index, continued: entry.continued, ...renderLiveBlocks(ctx, texts, entry.index, undefined, display) };
   }
 
   /** Contents of every attachment of the messages: id -> Buffer (missing: absent). */
@@ -204,6 +241,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
    * @param {object} params {conversationId: string|null, text, attachments:
    *   ids of pending uploads (the text may then be empty)}
    * @returns {Promise<{conversation, created: boolean, index: number}>}
+   *   index: display index of the user message
    * @throws {ChatError}
    */
   async function send({ conversationId, text, attachments = [] }) {
@@ -271,13 +309,21 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       conversation.updatedAt = now;
       await storage.saveConversation(conversation);
       const index = conversation.messages.length - 1;
+      const displayIndex = displayCount(conversation.messages) - 1;
 
       const model = models?.peek(conversation.settings.model) ?? null;
+      const settings = effectiveSettings(conversation.settings, model);
+      // Tools: only with an access and a model supporting them; the system
+      // prompt sent then says that the workspace exists.
+      const access = settings.workspaceAccess;
+      const tools = toolDefinitions(access);
+      const baseSystem = conversation.systemPrompt?.content ?? null;
+      const systemPrompt = tools ? [baseSystem, workspacePrompt(access)].filter((s) => typeof s === 'string' && s.trim()).join('\n\n') : baseSystem;
       const request = {
         model: conversation.settings.model,
         messages: conversation.messages,
-        systemPrompt: conversation.systemPrompt?.content ?? null,
-        settings: effectiveSettings(conversation.settings, model),
+        systemPrompt,
+        settings,
         sessionId: conversation.id,
         // Cost computed from the model prices when the answer has no usage.cost.
         pricing: tokenPricing(model),
@@ -285,16 +331,111 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
         audio: { voice: config.audioVoice ?? DEFAULTS.audioVoice, format: config.audioFormat ?? DEFAULTS.audioFormat },
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
-      if (streamToBrowser) live.set(id, { index: index + 1, message: null, sent: { content: 0, reasoning: 0 }, timer: null, last: 0 });
+      if (streamToBrowser) live.set(id, { index: displayIndex + 1, message: null, sent: { content: 0, reasoning: 0 }, timer: null, last: 0, continued: false });
       const onProgress = streamToBrowser ? (message) => progress(id, message) : null;
-      const done = jobs.start(id, async (signal) => llm.complete({ ...request, files: await loadFiles(id, conversation.messages) }, signal, { onProgress }))
-        .then((end) => withLock(id, () => finish(id, { index, userMessage, systemPromptName }, end)))
+      const turn = { index, userMessage, systemPromptName, request, tools, access, onProgress };
+      const done = jobs.start(id, (signal) => runTurn(id, turn, signal))
+        .then((end) => withLock(id, () => finish(id, turn, end)))
         .catch((err) => console.error(`Chat: cannot finish request of ${id}:`, err));
       finishing.add(done);
       done.finally(() => finishing.delete(done));
 
-      return { conversation, created, index };
+      return { conversation, created, index: displayIndex };
     });
+  }
+
+  /**
+   * The upstream requests of one turn: one, or several with tools (each
+   * round stored as soon as it is done). Stop is checked between tool calls
+   * (calls not run get a "not run" result, so the stored round stays valid)
+   * and after each round.
+   * @returns {Promise<object>} result of the last request (llm.complete)
+   */
+  async function runTurn(id, turn, signal) {
+    const messages = [...turn.request.messages];
+    const files = await loadFiles(id, messages);
+    for (let round = 1; ; round++) {
+      const last = round >= maxToolRounds;
+      const r = await llm.complete({
+        ...turn.request, messages, files, tools: turn.tools, toolChoice: turn.tools && last ? 'none' : null,
+      }, signal, { onProgress: turn.onProgress });
+      const calls = turn.tools && !last ? toolCallsOf(r.message) : [];
+      if (!calls.length) return r;
+      const results = [];
+      for (const call of calls) {
+        results.push(signal.aborted ? notRunResult(call) : await toolRunner.run(call, { access: turn.access, workspaceId: DEFAULT_WORKSPACE }));
+      }
+      const stored = await withLock(id, () => storeRound(id, turn, r, calls, results));
+      if (!stored) throw new LlmError('aborted', 'The conversation no longer exists');
+      messages.push(...stored);
+      for (const m of stored) {
+        for (const g of [...(m.generated ?? []), ...(m.reasoningData ?? [])]) {
+          const data = await storage.getAttachmentData(id, g.id);
+          if (data) files.set(g.id, data);
+        }
+      }
+      if (signal.aborted) throw new LlmError('aborted', 'Request stopped');
+    }
+  }
+
+  /** Stored assistant message of a result (raw message as returned). */
+  async function assistantRecord(id, r, systemPromptName, { incomplete = null } = {}) {
+    const { raw, generated, dropped, reasoningData } = await storeGenerated(id, r.message);
+    const answer = {
+      role: 'assistant',
+      date: new Date().toISOString(),
+      raw,
+      model: r.model,
+      provider: r.provider,
+      systemPromptName,
+      usage: r.usage,
+      cost: r.cost,
+      finishReason: r.finishReason,
+      durationMs: r.durationMs,
+    };
+    if (typeof r.firstTokenMs === 'number') answer.firstTokenMs = r.firstTokenMs;
+    if (incomplete) answer.incomplete = incomplete;
+    if (generated.length) answer.generated = generated;
+    if (dropped) answer.droppedFiles = dropped;
+    if (reasoningData.length) answer.reasoningData = reasoningData;
+    return answer;
+  }
+
+  /**
+   * Store a finished tool round (assistant message with its tool_calls, then
+   * one tool message per call) and push it (`round`: the displayed message
+   * of the exchange so far). The answer being streamed starts again empty,
+   * after the message (continued).
+   * @returns {Promise<Array|null>} the stored messages, null when the
+   *   conversation or its user message is gone
+   */
+  async function storeRound(id, turn, r, calls, results) {
+    const conversation = await storage.getConversation(id);
+    const user = conversation?.messages[turn.index];
+    if (!user || user.role !== 'user' || user.date !== turn.userMessage.date) return null;
+    const answer = await assistantRecord(id, r, turn.systemPromptName);
+    const date = new Date().toISOString();
+    const toolMessages = calls.map((call, i) => ({
+      role: 'tool',
+      date,
+      tool_call_id: call.id,
+      content: results[i].content,
+      tool: { name: call.function.name, action: results[i].action, error: results[i].error },
+    }));
+    conversation.messages.push(answer, ...toolMessages);
+    conversation.updatedAt = date;
+    await storage.saveConversation(conversation);
+    const entry = live.get(id);
+    if (entry) {
+      clearTimeout(entry.timer);
+      Object.assign(entry, { message: null, sent: { content: 0, reasoning: 0 }, timer: null, continued: true });
+    }
+    const index = displayCount(conversation.messages) - 1;
+    notify(id, (ctx) => ({
+      type: 'round', conversationId: id, index, messageCount: index + 1, storedCount: conversation.messages.length,
+      html: String(renderMessageAt(ctx, conversation.messages, index, { ...display, conversationId: id, inProgress: true })),
+    }));
+    return [answer, ...toolMessages];
   }
 
   /**
@@ -355,24 +496,18 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
    * @param {object} [options] {incomplete: 'stopped' | 'error', error: error JSON}
    */
   async function storeAnswer(id, conversation, r, systemPromptName, { incomplete = null, error = null } = {}) {
-    const { raw, generated, dropped, reasoningData } = await storeGenerated(id, r.message);
-    const answer = {
-      role: 'assistant',
-      date: new Date().toISOString(),
-      raw,
-      model: r.model,
-      provider: r.provider,
-      systemPromptName,
-      usage: r.usage,
-      cost: r.cost,
-      finishReason: r.finishReason,
-      durationMs: r.durationMs,
-    };
-    if (typeof r.firstTokenMs === 'number') answer.firstTokenMs = r.firstTokenMs;
-    if (incomplete) answer.incomplete = incomplete;
-    if (generated.length) answer.generated = generated;
-    if (dropped) answer.droppedFiles = dropped;
-    if (reasoningData.length) answer.reasoningData = reasoningData;
+    // Tool calls not run (no tools sent, or last round of a tool loop) are
+    // dropped: an assistant message with tool_calls must be followed by
+    // their results in the next requests.
+    let result = r;
+    const ignored = Array.isArray(r.message?.tool_calls) ? r.message.tool_calls.length : 0;
+    if (ignored) {
+      const message = { ...r.message };
+      delete message.tool_calls;
+      result = { ...r, message };
+    }
+    const answer = await assistantRecord(id, result, systemPromptName, { incomplete });
+    if (ignored) answer.ignoredToolCalls = ignored;
     conversation.messages.push(answer);
     conversation.updatedAt = answer.date;
     try {
@@ -385,10 +520,10 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       }));
       return;
     }
-    const answerIndex = conversation.messages.length - 1;
+    const answerIndex = displayCount(conversation.messages) - 1;
     notify(id, (ctx) => ({
       type: 'answer', conversationId: id, index: answerIndex,
-      messageCount: conversation.messages.length,
+      messageCount: answerIndex + 1, storedCount: conversation.messages.length,
       html: String(renderMessageAt(ctx, conversation.messages, answerIndex, { ...display, conversationId: id })),
       ...(incomplete ? { incomplete } : {}),
       ...(error ? { errorHtml: String(renderError(ctx, error)) } : {}),
@@ -396,7 +531,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     // First answer of a conversation still titled with its first words: a
     // title is asked for in the background (never blocks the next message).
     if (titler.enabled && (conversation.titleSource ?? 'words') === 'words'
-      && conversation.messages.filter((m) => m.role === 'assistant').length === 1) {
+      && answerCount(conversation.messages) === 1) {
       generateTitle(id, { force: false }).catch((err) => {
         console.warn(`Chat: no generated title for ${id}: ${err.cause?.message ?? err.message}`);
       });
@@ -473,6 +608,10 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     const conversation = await storage.getConversation(id);
     if (!conversation) return; // deleted meanwhile
     const text = userMessage.content;
+    const user = conversation.messages[index];
+    const ours = user?.role === 'user' && user.date === userMessage.date;
+    // Tool rounds stored after the user message (step 25).
+    const roundsKept = ours && conversation.messages.length - 1 > index;
 
     if (end.status === 'done') {
       await storeAnswer(id, conversation, end.result, systemPromptName);
@@ -487,24 +626,38 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     // Streamed answer stopped or failed after some output: kept, marked
     // incomplete, when the option is on and the question is still last.
     const partial = keepPartialAnswer && end.error instanceof LlmError ? end.error.partial : null;
-    const last = conversation.messages[index];
-    if (partial && last?.role === 'user' && last.date === userMessage.date && index === conversation.messages.length - 1) {
+    if (partial && ours) {
       const incomplete = end.status === 'stopped' ? 'stopped' : 'error';
       await storeAnswer(id, conversation, partial, systemPromptName, { incomplete, error: incomplete === 'error' ? error : null });
       return;
     }
 
+    if (roundsKept) {
+      // Error or stop after finished rounds: the question and the rounds
+      // are kept, nothing goes back to the prompt.
+      const shown = displayCount(conversation.messages) - 1;
+      const groupOf = (ctx) => String(renderMessageAt(ctx, conversation.messages, shown, { ...display, conversationId: id }));
+      notify(id, (ctx) => ({
+        type: end.status === 'stopped' ? 'stopped' : 'error', conversationId: id, removedIndex: null, text: null, attachments: [],
+        messageCount: shown + 1, storedCount: conversation.messages.length, index: shown, groupHtml: groupOf(ctx),
+        ...(end.status === 'stopped' ? {} : { html: String(renderError(ctx, error)) }),
+      }));
+      return;
+    }
+
+    const userDisplayIndex = displayIndexOf(conversation.messages, index);
     const released = await removeUserMessage(conversation, index, userMessage);
-    const removedIndex = released ? index : null;
+    const removedIndex = released ? userDisplayIndex : null;
+    const messageCount = displayCount(conversation.messages);
     const attachmentsOf = (ctx) => (released ?? []).map((meta) => clientAttachment(ctx, meta));
     if (end.status === 'stopped') {
       notify(id, (ctx) => ({
-        type: 'stopped', conversationId: id, removedIndex, text, attachments: attachmentsOf(ctx), messageCount: conversation.messages.length,
+        type: 'stopped', conversationId: id, removedIndex, text, attachments: attachmentsOf(ctx), messageCount, storedCount: conversation.messages.length,
       }));
       return;
     }
     notify(id, (ctx) => ({
-      type: 'error', conversationId: id, removedIndex, text, attachments: attachmentsOf(ctx), messageCount: conversation.messages.length,
+      type: 'error', conversationId: id, removedIndex, text, attachments: attachmentsOf(ctx), messageCount, storedCount: conversation.messages.length,
       html: String(renderError(ctx, error)),
     }));
   }
@@ -531,18 +684,22 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   }
 
   /**
-   * Messages from index `from` (catching up after a reconnection).
-   * @returns {Promise<{messageCount, messages: Array<{index, message}>, all: Array}>}
-   *   all: every message of the conversation (for display grouping)
+   * Displayed messages from display index `from` (catching up after a
+   * reconnection).
+   * @returns {Promise<{messageCount, storedCount, items: Array<{index, role}>, all: Array, groups: Array}>}
+   *   all: every stored message; groups: displayGroups(all)
    */
   async function messagesFrom(conversationId, from) {
     const conversation = await storage.getConversation(conversationId);
     if (!conversation) throw new ChatError('not_found');
+    const groups = displayGroups(conversation.messages);
     const start = Number.isInteger(from) && from >= 0 ? from : 0;
     return {
-      messageCount: conversation.messages.length,
-      messages: conversation.messages.slice(start).map((message, i) => ({ index: start + i, message })),
+      messageCount: groups.length,
+      storedCount: conversation.messages.length,
+      items: groups.slice(start).map((g, i) => ({ index: start + i, role: conversation.messages[g.start].role === 'user' ? 'user' : 'assistant' })),
       all: conversation.messages,
+      groups,
     };
   }
 
@@ -579,7 +736,8 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
    * message is repaired on display like an interrupted request: its text
    * goes back to the textarea (edit and resend).
    * @param {string} conversationId
-   * @param {number} index 0-based index of the last copied message
+   * @param {number} index display index (0-based) of the last copied
+   *   message (an answer is copied with all its tool rounds)
    * @param {(title: string) => string} [titleOf] title of the branch from
    *   the original title (localised by the caller)
    * @returns {Promise<{conversation}>} the new conversation
@@ -589,7 +747,8 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
     if (typeof conversationId !== 'string' || !Number.isInteger(index) || index < 0) throw new ChatError('invalid_request');
     const original = await withLock(conversationId, () => storage.getConversation(conversationId));
     if (!original) throw new ChatError('not_found');
-    if (index >= original.messages.length) throw new ChatError('invalid_request');
+    const group = displayGroups(original.messages)[index];
+    if (!group) throw new ChatError('invalid_request');
     const now = new Date().toISOString();
     const title = titleOf(original.title ?? '').slice(0, maxTitleLength);
     const conversation = {
@@ -600,7 +759,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
       updatedAt: now,
       settings: structuredClone(original.settings ?? defaultSettings(config)),
       systemPrompt: structuredClone(original.systemPrompt ?? null),
-      messages: structuredClone(original.messages.slice(0, index + 1)),
+      messages: structuredClone(original.messages.slice(0, group.end)),
     };
     await withLock(conversation.id, async () => {
       await storage.copyAttachments(original.id, conversation.id, attachmentIds(conversation.messages));
@@ -732,6 +891,6 @@ export function createChat({ config, storage, jobs, llm, notify, models = null }
   }
 
   return {
-    send, stop, liveAnswer, rename, generateTitle, titleEnabled: titler.enabled, remove, branch, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
+    workspace, send, stop, liveAnswer, rename, generateTitle, titleEnabled: titler.enabled, remove, branch, updateSettings, setSystemPrompt, applySystemPromptUpdate, newConversationSettings, messagesFrom, loadForDisplay, shutdown,
   };
 }

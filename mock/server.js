@@ -64,6 +64,28 @@
 //   #titleempty   empty content
 //   #titlemd      title wrapped in Markdown bold and quotes, with a period
 //                 (to check the cleaning)
+//   Tools (step 25): when the request offers tools (body.tools) and the
+//   last user message has #tool-... keywords, the answer is a tool call
+//   (finish_reason "tool_calls"; streamed as tool_calls deltas, arguments
+//   in pieces), one call per keyword in the order of the message, only for
+//   the tools offered. Once tool results come back after the last user
+//   message, the answer is a text listing them (and the tools offered).
+//   File names in the message (e.g. "plan.md", no spaces) are used: the first one
+//   (default notes.md), the second one for #tool-rename (default
+//   renamed.md). With tool_choice "none" no tool is called.
+//   #tool-list    list_files
+//   #tool-read    read_file
+//   #tool-search  search_files for "mock"
+//   #tool-date    get_datetime
+//   #tool-write   write_file "# Notes / Written by the mock model."
+//   #tool-append  append_file "Appended by the mock model."
+//   #tool-edit    edit_file "Written by" -> "Edited by"
+//   #tool-rename  rename_file to the second name
+//   #tool-delete  delete_file
+//   #tool-error   write_file (or read_file) with invalid JSON arguments
+//   #tool-fail    HTTP 500 once tool results came back (error after a round)
+//   #tool-loop    list_files at every round, never a text answer (round
+//                 limit); with #slow, time to press stop between rounds
 //   #strict       strict provider (like Groq): a top-level property outside
 //                 the standard Chat Completions set (session_id, reasoning…)
 //                 is rejected with HTTP 400, body copied from a real Groq
@@ -221,11 +243,55 @@ export function createMockServer({ delay = 800, slow = 15000, strict = false, ve
     res.end(data);
   }
 
+  /** Tool calls asked for by #tool-... keywords (in the order of the message), for the tools offered. */
+  function mockToolCalls(text, offered) {
+    const names = [...text.matchAll(/[\p{L}\p{N}_-][\p{L}\p{N}_.-]*?\.(?:md|txt|json|csv|svg|png|jpg|wav|pdf)\b/gu)].map((m) => m[0].trim());
+    const first = names[0] ?? 'notes.md';
+    const second = names[1] ?? 'renamed.md';
+    const nl = String.fromCharCode(10);
+    const calls = [];
+    for (const keyword of (text.match(/#tool-[a-z]+/g) || [])) {
+      let name = null;
+      let args = {};
+      switch (keyword) {
+        case '#tool-list': case '#tool-loop': name = 'list_files'; break;
+        case '#tool-read': name = 'read_file'; args = { name: first }; break;
+        case '#tool-search': name = 'search_files'; args = { query: 'mock' }; break;
+        case '#tool-date': name = 'get_datetime'; break;
+        case '#tool-write': name = 'write_file'; args = { name: first, content: `# Notes${nl}${nl}Written by the mock model.${nl}` }; break;
+        case '#tool-append': name = 'append_file'; args = { name: first, content: `${nl}Appended by the mock model.${nl}` }; break;
+        case '#tool-edit': name = 'edit_file'; args = { name: first, old_text: 'Written by', new_text: 'Edited by' }; break;
+        case '#tool-rename': name = 'rename_file'; args = { name: first, new_name: second }; break;
+        case '#tool-delete': name = 'delete_file'; args = { name: first }; break;
+        case '#tool-error': name = offered.has('write_file') ? 'write_file' : 'read_file'; args = null; break;
+        default: break;
+      }
+      if (!name || !offered.has(name)) continue;
+      calls.push({
+        id: `call_mock_${++counter}`,
+        type: 'function',
+        function: { name, arguments: args === null ? '{"name": "broken.md", "content": ' : JSON.stringify(args) },
+      });
+    }
+    return calls;
+  }
+
   function buildAnswer(body, keywords) {
     const messages = body.messages;
     const userMessages = messages.filter((m) => m.role === 'user');
     const turn = userMessages.length;
-    const prompt = textOf(userMessages.at(-1)?.content).replace(/#\w+/g, '').trim();
+    const prompt = textOf(userMessages.at(-1)?.content).replace(/#[\w-]+/g, '').trim();
+
+    // Tools: a call while no result came back (always with #tool-loop),
+    // then a text answer listing the results.
+    const offered = new Set((Array.isArray(body.tools) ? body.tools : []).map((t) => t?.function?.name).filter(Boolean));
+    const lastUser = messages.findLastIndex((m) => m.role === 'user');
+    const results = messages.slice(lastUser + 1).filter((m) => m.role === 'tool');
+    const toolKeywords = [...keywords].some((k) => k.startsWith('#tool-'));
+    if (offered.size && body.tool_choice !== 'none' && toolKeywords && (!results.length || keywords.has('#tool-loop'))) {
+      const calls = mockToolCalls(textOf(userMessages.at(-1)?.content), offered);
+      if (calls.length) return toolCallAnswer(body, calls, results.length);
+    }
 
     let content = keywords.has('#long') ? longAnswer(turn) : ANSWERS[(turn - 1) % ANSWERS.length](turn, prompt);
     if (keywords.has('#buttons')) content += `
@@ -233,6 +299,11 @@ What next?
 
 ${BUTTONS_BLOCK}`;
     if (keywords.has('#attachments')) content = describeParts(userMessages.at(-1)?.content);
+    if (toolKeywords) {
+      const nl = String.fromCharCode(10);
+      const lines = results.map((m, i) => `${i + 1}. ${String(m.content ?? '').slice(0, 300).replace(/\s+/g, ' ')}`);
+      content = `Mock answer after ${results.length} tool result${results.length === 1 ? '' : 's'}.${nl}${nl}${lines.join(nl)}${lines.length ? nl + nl : ''}Tools offered: ${offered.size ? [...offered].join(', ') : 'none'}${body.tool_choice ? ` (tool_choice: ${body.tool_choice})` : ''}.${nl}`;
+    }
     if (keywords.has('#empty')) content = '';
 
     const wantsImage = keywords.has('#image') || (Array.isArray(body.modalities) && body.modalities.includes('image'));
@@ -323,6 +394,23 @@ ${BUTTONS_BLOCK}`;
     return response;
   }
 
+  /** Answer asking for tool calls (finish_reason "tool_calls"). */
+  function toolCallAnswer(body, calls, round) {
+    const promptTokens = estimateTokens(body.messages.map((m) => textOf(m.content)).join('\n'));
+    const completionTokens = estimateTokens(calls.map((c) => c.function.name + c.function.arguments).join(''));
+    const cost = isFree(body.model) ? 0 : Number((promptTokens * 1e-6 + completionTokens * 2e-6).toFixed(10));
+    log(`[mock] -> tool calls (round ${round + 1}): ${calls.map((c) => c.function.name).join(', ')}`);
+    return {
+      id: `gen-mock-${Date.now()}-${++counter}`,
+      object: 'chat.completion',
+      created: Math.floor(Date.now() / 1000),
+      model: body.model === 'openrouter/free' ? 'mock/free-model-a:free' : body.model,
+      provider: 'Mock',
+      choices: [{ index: 0, logprobs: null, finish_reason: 'tool_calls', native_finish_reason: 'tool_calls', message: { role: 'assistant', content: '', refusal: null, tool_calls: calls } }],
+      usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens, cost },
+    };
+  }
+
   /** Chunks (data objects) of a streamed answer built from a complete one. */
   function toChunks(answer, body) {
     const base = { id: answer.id, object: 'chat.completion.chunk', created: answer.created, model: answer.model, provider: answer.provider };
@@ -341,6 +429,11 @@ ${BUTTONS_BLOCK}`;
       }
     }
     for (const p of pieces(message.content ?? '', 16)) chunks.push(chunk({ role: 'assistant', content: p }));
+    // Tool calls: id, type and name first, then the arguments in pieces.
+    (message.tool_calls ?? []).forEach((call, index) => {
+      chunks.push(chunk({ role: 'assistant', content: null, tool_calls: [{ index, id: call.id, type: 'function', function: { name: call.function.name, arguments: '' } }] }));
+      for (const p of pieces(call.function.arguments, 20)) chunks.push(chunk({ tool_calls: [{ index, function: { arguments: p } }] }));
+    });
     for (const d of message.reasoning_details ?? []) {
       if (d.type === 'reasoning.encrypted') chunks.push(chunk({ role: 'assistant', content: '', reasoning_details: [d] }));
     }
@@ -481,12 +574,12 @@ ${BUTTONS_BLOCK}`;
     const systemText = textOf(body.messages.find((m) => m.role === 'system')?.content);
     const titleMatch = /title/i.test(systemText) && textOf(lastUser?.content).match(/^<message>\s([\s\S]*)\s<\/message>$/);
     if (titleMatch) return handleTitle(req, res, body, titleMatch[1]);
-    const keywords = new Set((textOf(lastUser?.content).match(/#\w+/g) || []).map((k) => k.toLowerCase()));
+    const keywords = new Set((textOf(lastUser?.content).match(/#[\w-]+/g) || []).map((k) => k.toLowerCase()));
 
     const { messages, ...params } = body;
     const system = messages.find((m) => m.role === 'system');
     log(`[mock] chat: model=${body.model} messages=${messages.length}${system ? ` system=${JSON.stringify(textOf(system.content).slice(0, 40))}` : ''} ` +
-      `params=${JSON.stringify(params)}${keywords.size ? ` keywords=${[...keywords].join(',')}` : ''}`);
+      `params=${JSON.stringify({ ...params, ...(params.tools ? { tools: params.tools.map((t) => t?.function?.name) } : {}) })}${keywords.size ? ` keywords=${[...keywords].join(',')}` : ''}`);
     if (verbose) log(JSON.stringify(body, null, 2));
 
     if (strict || keywords.has('#strict')) {
@@ -506,7 +599,10 @@ ${BUTTONS_BLOCK}`;
     }
 
     const wait = keywords.has('#slow') ? slow : delay;
-    const errorKey = [...keywords].find((k) => /^#error\d{3}$/.test(k));
+    const afterUser = body.messages.slice(body.messages.findLastIndex((m) => m.role === 'user') + 1);
+    const errorKey = keywords.has('#tool-fail') && afterUser.some((m) => m.role === 'tool')
+      ? '#error500'
+      : [...keywords].find((k) => /^#error\d{3}$/.test(k));
     // HTTP errors come before any stream; everything else is streamed when asked.
     if (body.stream && (!errorKey || errorKey === '#error200')) return streamChat(res, body, keywords, wait);
     const timer = setTimeout(() => {

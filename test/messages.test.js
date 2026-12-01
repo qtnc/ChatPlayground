@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderMarkdown, shiftHeadingTag, codeLanguage, codeFileName, codeExtension, lineCount, safeFileName } from '../server/markdown.js';
 import {
-  renderMessage, renderMessages, codeOptions, isContinued, reasoningText, messageStats, formatCost, formatDate,
+  renderMessage, renderMessages, codeOptions, displayGroups, groupMessage, actionText, reasoningText, messageStats, formatCost, formatDate,
 } from '../server/views/messages.js';
 import { createI18n, detectFormatLocale } from '../server/i18n.js';
 
@@ -237,23 +237,74 @@ test('reasoning text from reasoning_details when reasoning is absent', () => {
   assert.equal(reasoningText({ role: 'user', content: 'x' }), null);
 });
 
-test('grouping of consecutive same-role messages, never across pages', () => {
-  const messages = [
-    { role: 'user', content: 'a' },
-    { role: 'assistant', raw: { content: 'b' } },
-    { role: 'assistant', raw: { content: 'c' } },
-    { role: 'assistant', raw: { content: 'd' } },
-  ];
-  assert.equal(isContinued(messages, 0), false);
-  assert.equal(isContinued(messages, 1), false);
-  assert.equal(isContinued(messages, 2), true);
-  assert.equal(isContinued(messages, 3, 3), false, 'first message of page 2 has a heading');
-  const out = renderMessages(en, messages, 0, 4, { perPage: 20 }).map(String);
-  assert.match(out[1], /<h2 id="message-1-heading"/);
-  assert.match(out[2], /<div class="message message-assistant message-continued" id="message-2" data-index="2" data-role="assistant" data-source="c" tabindex="-1">/);
-  assert.doesNotMatch(out[2], /<h2/);
-  assert.doesNotMatch(out[3], /<h2/);
-  assert.match(out[2], /<summary>Details of message 3<\/summary>/);
-  const dated = String(renderMessage(en, { role: 'assistant', raw: { content: 'c' }, date: '2026-11-27T10:06:00.000Z' }, 2, { continued: true }));
-  assert.match(dated, /<summary>Details of message 3<\/summary>\s*<p><time datetime="2026-11-27T10:06:00.000Z">/, 'date of a continued message in its details');
+// Tool loop (step 25): one displayed message per exchange.
+const call = (id, name, args = {}) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+const toolLoop = [
+  { role: 'user', content: 'Update my notes', date: '2026-11-27T10:00:00.000Z' },
+  {
+    role: 'assistant', date: '2026-11-27T10:00:01.000Z', model: 'm1', raw: { content: 'Let me look.', reasoning: 'First think.', tool_calls: [call('a', 'list_files'), call('b', 'read_file', { name: 'notes.md' })] },
+    usage: { prompt_tokens: 100, completion_tokens: 10 }, cost: 0.001, durationMs: 1000, firstTokenMs: 300,
+  },
+  { role: 'tool', tool_call_id: 'a', content: '{}', tool: { name: 'list_files', action: { tool: 'list_files', count: 2 } } },
+  { role: 'tool', tool_call_id: 'b', content: '{}', tool: { name: 'read_file', action: { tool: 'read_file', file: 'notes.md', from: 1, to: 40, total: 120 } } },
+  {
+    role: 'assistant', date: '2026-11-27T10:00:03.000Z', model: 'm1', raw: { content: '', tool_calls: [call('c', 'edit_file')] },
+    usage: { prompt_tokens: 200, completion_tokens: 20 }, cost: 0.002, durationMs: 500,
+  },
+  { role: 'tool', tool_call_id: 'c', content: 'Error: …', tool: { name: 'edit_file', action: { tool: 'edit_file', file: 'plan.md', error: 'text_not_found' }, error: true } },
+  {
+    role: 'assistant', date: '2026-11-27T10:00:05.000Z', model: 'm2', provider: 'P', raw: { content: 'Done: notes updated.' },
+    usage: { prompt_tokens: 300, completion_tokens: 30 }, cost: 0.003, durationMs: 700,
+  },
+  { role: 'user', content: 'Thanks' },
+];
+
+test('display groups: a user message alone, an answer with its tool rounds together', () => {
+  assert.deepEqual(displayGroups(toolLoop), [{ start: 0, end: 1 }, { start: 1, end: 7 }, { start: 7, end: 8 }]);
+  assert.deepEqual(displayGroups([]), []);
+  assert.deepEqual(displayGroups([{ role: 'user' }, { role: 'user' }]), [{ start: 0, end: 1 }, { start: 1, end: 2 }]);
+  const plain = { role: 'assistant', raw: { content: 'x' } };
+  assert.equal(groupMessage([plain]), plain, 'a plain answer is displayed as stored');
+
+  const merged = groupMessage(toolLoop.slice(1, 7));
+  assert.equal(merged.raw.content, 'Let me look.\n\nDone: notes updated.');
+  assert.equal(merged.raw.reasoning, 'First think.');
+  assert.equal(merged.raw.tool_calls, undefined);
+  assert.equal(merged.model, 'm2', 'model of the final answer');
+  assert.equal(merged.requests, 3);
+  assert.equal(merged.cost, 0.006);
+  assert.equal(merged.durationMs, 2200);
+  assert.equal(merged.firstTokenMs, 300);
+  assert.equal(merged.usage.prompt_tokens, 600);
+  assert.equal(merged.usage.completion_tokens, 60);
+  assert.equal(merged.actions.length, 3);
+  assert.equal(merged.unfinished, false);
+  assert.equal(groupMessage(toolLoop.slice(1, 6)).unfinished, true, 'ends with a tool result: no final answer');
+
+  const out = renderMessages(en, toolLoop, 0, 3, { perPage: 20, conversationId: '00000000-0000-4000-8000-000000000000' }).map(String);
+  assert.equal(out.length, 3);
+  assert.match(out[1], /<h2 id="message-1-heading" tabindex="-1">2\. Assistant, /);
+  assert.match(out[1], /<details class="tool-actions" id="message-1-actions">\s*<summary>Actions \(3\)<\/summary>/);
+  assert.ok(out[1].includes('<li>Listed the files (2)</li>'));
+  assert.ok(out[1].includes('<li>Read notes.md, lines 1 to 40 of 120</li>'));
+  assert.ok(out[1].includes('<li class="action-failed">Edit of plan.md failed: text not found</li>'));
+  assert.ok(out[1].indexOf('tool-actions') < out[1].indexOf('message-content'), 'actions before the content');
+  assert.ok(out[1].includes('<li>Requests: 3 (tool rounds)</li>'));
+  assert.ok(out[1].includes('<input type="hidden" name="index" value="1">'), 'branch form: display index');
+  assert.match(out[2], /<h2 id="message-2-heading" tabindex="-1">3\. Your message/);
+
+  const unfinished = renderMessages(en, toolLoop.slice(0, 6), 0, 2, {}).map(String);
+  assert.ok(unfinished[1].includes('No final answer'));
+  const running = renderMessages(en, toolLoop.slice(0, 6), 0, 2, { inProgress: true }).map(String);
+  assert.ok(!running[1].includes('No final answer'), 'not while the loop runs');
+});
+
+test('action lines, localised', () => {
+  assert.equal(actionText(en, { tool: 'write_file', file: 'a.md', size: 2048, created: true }), 'Created a.md (2 kB)');
+  assert.equal(actionText(fr, { tool: 'edit_file', file: 'a.md', count: 3 }), 'Modification de a.md (3 remplacements)');
+  assert.equal(actionText(en, { tool: 'edit_file', file: 'a.md', error: 'not_unique', count: 3 }), 'Edit of a.md failed: text found 3 times');
+  assert.equal(actionText(en, { tool: 'rename_file', file: 'a.md', newFile: 'b.md' }), 'Renamed a.md to b.md');
+  assert.equal(actionText(en, { tool: 'search_files', query: 'x', count: 50, more: true }), 'Searched for “x”: more than 50 results');
+  assert.equal(actionText(en, { tool: 'hack', error: 'unknown_tool' }), 'Unknown action hack failed: unknown tool');
+  assert.equal(actionText(fr, { tool: 'get_datetime' }), 'Date et heure obtenues');
 });

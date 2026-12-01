@@ -33,6 +33,8 @@ export function totalsSummary(ctx, totals) {
 /** Lines of the totals list (plain texts) and the models used. */
 export function totalsLines(ctx, totals) {
   const lines = [ctx.t('totals.answers', { n: formatNumber(ctx, totals.answers) })];
+  // Tool loops: more requests than answers.
+  if (totals.requests > totals.answers) lines.push(ctx.t('totals.requests', { n: formatNumber(ctx, totals.requests) }));
   const parts = [];
   if (totals.promptTokens !== null) parts.push(ctx.t('stats.tokensIn', { n: formatNumber(ctx, totals.promptTokens) }));
   if (totals.completionTokens !== null) parts.push(ctx.t('stats.tokensOut', { n: formatNumber(ctx, totals.completionTokens) }));

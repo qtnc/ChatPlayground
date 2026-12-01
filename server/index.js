@@ -52,7 +52,9 @@ async function main() {
   const models = createModels({ config, storage, getApiKey });
   models.list().then((list) => console.log(`Models: ${list.length} available`));
   let ws = null;
-  const chat = createChat({ config, storage, jobs, llm, models, notify: (...args) => ws?.publish(...args) });
+  const chat = createChat({
+    config, storage, jobs, llm, models, notify: (...args) => ws?.publish(...args), notifyAll: (message) => ws?.broadcast(message),
+  });
   const server = http.createServer(createApp({ config, storage, jobs, chat, models }));
   ws = setupWebSocket(server, { config, storage, jobs, chat, models });
 

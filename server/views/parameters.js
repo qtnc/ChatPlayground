@@ -5,6 +5,7 @@
 import { html } from './html.js';
 import { formatNumber, numberLocale } from './messages.js';
 import { availableParameters, effectiveSettings, SUGGESTED_TEMPERATURE, SUGGESTED_MAX_TOKENS, MAX_TOKENS_LIMIT } from '../parameters.js';
+import { WORKSPACE_ACCESS } from '../tools.js';
 
 /** Localised name of a reasoning effort (the raw value if unknown). */
 export function effortName(ctx, effort) {
@@ -23,7 +24,10 @@ export function parametersSummary(ctx, settings, model) {
   if (typeof s.temperature === 'number') parts.push(ctx.t('parameters.summary.temperature', { value: formatNumber(ctx, s.temperature) }));
   if (Number.isInteger(s.maxTokens)) parts.push(ctx.t('parameters.summary.maxTokens', { value: formatNumber(ctx, s.maxTokens) }));
   if (s.reasoningEffort) parts.push(ctx.t('parameters.summary.reasoning', { effort: effortName(ctx, s.reasoningEffort) }));
-  return parts.length ? parts.join(', ') : ctx.t('parameters.default');
+  const text = parts.length ? parts.join(', ') : ctx.t('parameters.default');
+  // Accesses given (step 25): named after the parameters.
+  const access = s.workspaceAccess !== 'none' ? [ctx.t(`parameters.summary.workspace.${s.workspaceAccess}`)] : [];
+  return access.length ? ctx.t('parameters.summary.withAccess', { parameters: text, access: access.join(', ') }) : text;
 }
 
 /** Link near the prompt: "Parameters: summary"; opens the parameters dialog (page without JavaScript). */
@@ -34,6 +38,7 @@ export function parametersLine(ctx, { summary, href }) {
 /** Error text of a field. */
 function errorText(ctx, field, available) {
   if (field === 'temperature') return ctx.t('parameters.error.temperature');
+  if (field === 'workspaceAccess') return ctx.t('parameters.error.access');
   if (field === 'maxTokens') return ctx.t('parameters.error.maxTokens', { max: formatNumber(ctx, available.maxOutput ?? MAX_TOKENS_LIMIT) });
   return ctx.t('parameters.error.effort');
 }
@@ -82,6 +87,26 @@ export function parametersForm(ctx, { settings = {}, model, modelName, action, r
     if (!available.maxTokens) unsupported.push(ctx.t('parameters.maxTokens'));
     if (!available.reasoning) unsupported.push(ctx.t('parameters.reasoning'));
   }
+  if (!available.tools && settings.workspaceAccess && settings.workspaceAccess !== 'none') unsupported.push(ctx.t('parameters.workspace'));
+
+  // Access (step 25; step 27 adds web and conversations): one group of
+  // radio buttons per access, inside a fieldset "Access".
+  let accessFieldset = '';
+  if (available.tools) {
+    const current = values && 'workspaceAccess' in values ? values.workspaceAccess : (settings.workspaceAccess ?? 'none');
+    const checked = WORKSPACE_ACCESS.includes(current) ? current : 'none';
+    const error = errors.workspaceAccess ? errorText(ctx, 'workspaceAccess', available) : null;
+    accessFieldset = html`<fieldset class="field access-field">
+<legend>${ctx.t('parameters.access')}</legend>
+<fieldset class="field workspace-access" aria-describedby="${error ? 'param-workspace-error ' : ''}param-workspace-help">
+<legend>${ctx.t('parameters.workspace')}</legend>
+${error ? html`<p id="param-workspace-error" class="field-error">${error}</p>
+` : ''}${WORKSPACE_ACCESS.map((value, i) => html`<div class="radio"><input type="radio" id="param-workspace-${i}" name="workspaceAccess" value="${value}"${value === checked ? html` checked` : ''}${error && i === 0 ? html` aria-invalid="true"` : ''}> <label for="param-workspace-${i}">${ctx.t(`parameters.workspaceAccess.${value}`)}</label></div>
+`)}<p id="param-workspace-help" class="help">${ctx.t('parameters.workspaceHelp')}</p>
+</fieldset>
+</fieldset>
+`;
+  }
 
   let effortFieldset = '';
   if (available.reasoning) {
@@ -117,7 +142,7 @@ ${hasErrors && !dialog ? html`<p class="field-error error-summary">${ctx.t('para
   }) : ''}${available.maxTokens ? textField(ctx, {
     name: 'maxTokens', label: ctx.t('parameters.maxTokens'), value: shown('maxTokens', settings.maxTokens, plain),
     help: maxTokensHelp, error: errorFor('maxTokens'), inputmode: 'numeric',
-  }) : ''}${effortFieldset}${unsupported.length ? html`<p class="help parameters-unsupported">${ctx.t('parameters.notSupported', { list: unsupported.join(', ') })}</p>
+  }) : ''}${effortFieldset}${accessFieldset}${unsupported.length ? html`<p class="help parameters-unsupported">${ctx.t('parameters.notSupported', { list: unsupported.join(', ') })}</p>
 ` : ''}<div class="dialog-actions">
 <button type="submit">${ctx.t('parameters.save')}</button>
 ${dialog ? html`<button type="button" class="dialog-cancel">${ctx.t('parameters.cancel')}</button>` : html`<a href="${returnUrl}">${ctx.t('parameters.back')}</a>`}

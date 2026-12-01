@@ -163,7 +163,6 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 .message h2 { font-size: 1.1rem; margin: 0.25rem 0; }
 .message-user { border-left-color: var(--link); }
 .message-error { border-left-color: var(--error); }
-.message-continued { margin-top: -0.75rem; }
 .message-details { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
 .message-details summary { cursor: pointer; }
 .message-details p, .message-stats { margin: 0.25rem 0; }
@@ -210,6 +209,11 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 .reasoning { margin: 0.5rem 0; padding: 0.25rem 0.5rem; background: var(--panel); border-radius: 4px; }
 .reasoning summary { cursor: pointer; }
 .reasoning-content { color: var(--muted); }
+/* Tool calls of an answer (step 25): collapsed list, failed ones marked. */
+.tool-actions { margin: 0.5rem 0; padding: 0.25rem 0.5rem; background: var(--panel); border-radius: 4px; }
+.tool-actions summary { cursor: pointer; }
+.tool-actions ul { margin: 0.25rem 0; }
+.action-failed { font-style: italic; }
 .error-details { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
 .notice { font-weight: bold; }
 

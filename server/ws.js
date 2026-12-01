@@ -9,7 +9,8 @@
 // Client -> server            Server -> client
 //   ping                        pong
 //   hello {conversationId}      state {conversationId, pending, startedAt,
-//                                      messageCount, lastPage, live}
+//                                      messageCount, storedCount, lastPage,
+//                                      live}
 //                               (live: answer being streamed, as in
 //                               `partial` with start 0, or null)
 //                               fail {error: not_found} if the conversation
@@ -27,8 +28,8 @@
 //                               attachment_not_found | unsupported_attachment
 //                               (attachments: ids of uploads, POST /attachments)
 //   stop {conversationId}       stopping {stopped: boolean}
-//   messages {conversationId,   messages {messageCount, items: [{index, role,
-//             from}]                      html}} (catching up)
+//   messages {conversationId,   messages {messageCount, storedCount, items:
+//             from}                       [{index, role, html}]} (catching up)
 //   pagination {conversationId, pagination {pageCount, top, bottom}: message
 //     page, cpage}                pagination markup of that page (top/bottom
 //                                 of the messages, "" for a single page),
@@ -37,16 +38,26 @@
 //                                 totals (summary text, #totals-content
 //                                 markup), after an answer or a model change
 //
+// Indexes and messageCount are display indexes / counts (one displayed
+// message per exchange, tool rounds included, see views/messages.js);
+// storedCount is the number of stored messages (it changes when a tool
+// round is added to the last displayed message).
+//
 // Pushed to every subscriber of a conversation (see chat.js):
 //   userMessage {conversationId, index, messageCount, html}
+//   round   {conversationId, index, messageCount, storedCount, html} (a tool
+//           round was stored: message `index` replaced, still in progress)
 //   partial {conversationId, index, content: {start, blocks}, reasoning:
 //           {start, blocks}} (streamToBrowser: blocks of the answer being
 //           streamed completed since the last one; blocks: HTML strings,
 //           block numbers start.., never changed once sent)
-//   answer  {conversationId, index, messageCount, html}
-//   stopped {conversationId, removedIndex, text, attachments, messageCount}
-//   error   {conversationId, removedIndex, text, attachments, messageCount, html}
-//           (attachments: files of the removed message, back in pending)
+//   answer  {conversationId, index, messageCount, storedCount, html}
+//   stopped {conversationId, removedIndex, text, attachments, messageCount,
+//           storedCount, [index, groupHtml]}
+//   error   {conversationId, removedIndex, text, attachments, messageCount,
+//           storedCount, html, [index, groupHtml]}
+//           (attachments: files of the removed message, back in pending;
+//           index + groupHtml: tool rounds kept, message `index` replaced)
 //   renamed {conversationId, title, documentTitle, optionsLabel}
 //   deleted {conversationId}
 //   settings {conversationId, settings, modelName, parametersSummary,
@@ -54,6 +65,9 @@
 //   systemPrompt {conversationId} (its system prompt changed: pages re-fetch
 //                the line near the prompt)
 // (renamed/deleted/settings/systemPrompt come from the HTTP routes)
+// Pushed to every socket:
+//   workspace {workspaceId, action, name, newName?} a workspace file changed
+//             (action: write | append | edit | rename | delete)
 //
 // Errors: fail {error: invalid_json | unknown_type | invalid_request |
 //               internal_error}
@@ -61,7 +75,7 @@
 import { WebSocketServer } from 'ws';
 import { paginate } from './pagination.js';
 import { createChat, ChatError } from './chat.js';
-import { renderMessageAt, displayOptions } from './views/messages.js';
+import { renderMessageAt, displayOptions, displayCount } from './views/messages.js';
 import { layoutTitle, sidebarItem } from './views/layout.js';
 import { messagePagination } from './views/pages.js';
 import { totalsSummary, totalsContent } from './views/totals.js';
@@ -95,7 +109,7 @@ function send(socket, message) {
  * @param {object} [deps.i18n]
  * @param {{peek(id): object|null}} [deps.models] models in memory (context
  *   length for the totals)
- * @returns {{wss, chat, publish(conversationId, message): number, subscriberCount(conversationId): number, close()}}
+ * @returns {{wss, chat, publish(conversationId, message): number, broadcast(message): number, subscriberCount(conversationId): number, close()}}
  */
 export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, chat: givenChat = null, i18n = createI18n(), models = null } = {}) {
   const wss = new WebSocketServer({ server: httpServer, path: WS_PATH, maxPayload: maxPayloadBytes(config) });
@@ -143,7 +157,17 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
     return count;
   }
 
-  const chat = givenChat ?? createChat({ config, storage, jobs, llm, notify: publish });
+  /** Send a message to every connected socket (function: built per socket). */
+  function broadcast(message) {
+    let count = 0;
+    for (const socket of wss.clients) {
+      send(socket, typeof message === 'function' ? message(socket.ctx) : message);
+      count++;
+    }
+    return count;
+  }
+
+  const chat = givenChat ?? createChat({ config, storage, jobs, llm, notify: publish, notifyAll: broadcast });
   const perPage = config.messagesPerPage ?? 20;
 
   function chatFail(socket, msg, err) {
@@ -161,17 +185,18 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
   /** Current state of a conversation, as sent after hello. */
   async function conversationState(conversationId, ctx) {
     if (!conversationId) {
-      return { conversationId: null, pending: false, startedAt: null, messageCount: 0, lastPage: 1, live: null };
+      return { conversationId: null, pending: false, startedAt: null, messageCount: 0, storedCount: 0, lastPage: 1, live: null };
     }
     const loaded = await chat.loadForDisplay(conversationId);
     if (!loaded) return null;
     const { conversation } = loaded;
-    const messageCount = conversation.messages.length;
+    const messageCount = displayCount(conversation.messages);
     return {
       conversationId,
       pending: jobs?.isPending(conversationId) ?? false,
       startedAt: jobs?.startedAt(conversationId) ?? null,
       messageCount,
+      storedCount: conversation.messages.length,
       lastPage: paginate(messageCount, undefined, perPage, 'last').pageCount,
       live: chat.liveAnswer?.(conversationId, ctx) ?? null,
     };
@@ -206,17 +231,18 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
       }
       const { conversation, created, index } = result;
       subscribe(socket, conversation.id);
-      const messageCount = conversation.messages.length;
+      const messageCount = index + 1;
       send(socket, {
         type: 'accepted', id: msg.id, conversationId: conversation.id, created,
         url: `/c/${conversation.id}`, title: conversation.title,
         documentTitle: layoutTitle(socket.ctx, conversation.title),
         // New conversation: its item for the sidebar list (first list page).
         sidebarItem: created ? String(sidebarItem(socket.ctx, conversation, { current: true, returnUrl: `/c/${conversation.id}`, canGenerateTitle: Boolean(chat.titleEnabled) })) : null,
-        index, messageCount, html: String(renderMessageAt(socket.ctx, conversation.messages, index, { ...display, conversationId: conversation.id })),
+        index, messageCount, storedCount: conversation.messages.length,
+        html: String(renderMessageAt(socket.ctx, conversation.messages, index, { ...display, conversationId: conversation.id })),
       });
       publish(conversation.id, (ctx) => ({
-        type: 'userMessage', conversationId: conversation.id, index, messageCount,
+        type: 'userMessage', conversationId: conversation.id, index, messageCount, storedCount: conversation.messages.length,
         html: String(renderMessageAt(ctx, conversation.messages, index, { ...display, conversationId: conversation.id })),
       }), socket);
     },
@@ -241,10 +267,11 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
         chatFail(socket, msg, err);
         return;
       }
+      const inProgress = jobs?.isPending(msg.conversationId) ?? false;
       send(socket, {
-        type: 'messages', id: msg.id, messageCount: result.messageCount,
-        items: result.messages.map(({ index, message }) => ({
-          index, role: message.role, html: String(renderMessageAt(socket.ctx, result.all, index, { ...display, conversationId: msg.conversationId })),
+        type: 'messages', id: msg.id, messageCount: result.messageCount, storedCount: result.storedCount,
+        items: result.items.map(({ index, role }) => ({
+          index, role, html: String(renderMessageAt(socket.ctx, result.all, index, { ...display, conversationId: msg.conversationId, groups: result.groups, inProgress })),
         })),
       });
     },
@@ -259,7 +286,7 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
         send(socket, { type: 'fail', id: msg.id, error: 'not_found' });
         return;
       }
-      const p = paginate(conversation.messages.length, msg.page, display.perPage, 'last');
+      const p = paginate(displayCount(conversation.messages), msg.page, display.perPage, 'last');
       const cpage = Number.isInteger(msg.cpage) && msg.cpage > 1 ? msg.cpage : 1;
       const render = (position) => String(messagePagination(socket.ctx, p, { conversationId: conversation.id, cpage, position }));
       send(socket, { type: 'pagination', id: msg.id, pageCount: p.pageCount, top: render('top'), bottom: render('bottom') });
@@ -345,5 +372,5 @@ export function setupWebSocket(httpServer, { config = {}, storage, jobs, llm, ch
     wss.close();
   }
 
-  return { wss, chat, publish, subscriberCount, close };
+  return { wss, chat, publish, broadcast, subscriberCount, close };
 }

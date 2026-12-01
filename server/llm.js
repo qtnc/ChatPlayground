@@ -57,6 +57,11 @@ export function toUpstreamMessages(messages, systemPrompt, { assistantMessages =
   const out = [];
   if (typeof systemPrompt === 'string' && systemPrompt.trim()) out.push({ role: 'system', content: systemPrompt });
   for (const m of messages) {
+    if (m.role === 'tool') {
+      // Tool result (step 25): our metadata (tool, action, date) stays here.
+      out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: typeof m.content === 'string' ? m.content : '' });
+      continue;
+    }
     if (m.raw && m.incomplete) {
       // Partial answer (stop / error while streaming): its unfinished
       // reasoning signature or tool calls could be refused.
@@ -84,10 +89,12 @@ export function toUpstreamMessages(messages, systemPrompt, { assistantMessages =
  * modalities: output modalities to ask for (e.g. ["image", "text"]), only
  * for models that list them; null = not sent.
  * audio: {voice, format} sent with an "audio" output modality.
+ * tools: function tool definitions (null = none sent); toolChoice: e.g.
+ * "none" for the last round of a tool loop (null = not sent).
  * stream: true sends `stream: true` (and, with streamUsage, `stream_options:
  * {include_usage: true}`); false removes them, even from extraBody.
  */
-export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {}, files = null, modalities = null, audio = null, stream = false, streamUsage = true }) {
+export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {}, files = null, modalities = null, audio = null, stream = false, streamUsage = true, tools = null, toolChoice = null }) {
   const { sessionIdField = 'session_id', assistantMessages = 'raw', maxTokensField = 'max_tokens', resendGeneratedFiles = true } = compat;
   const body = { ...structuredClone(extraBody), model, messages: toUpstreamMessages(messages, systemPrompt, { assistantMessages, files, resendGeneratedFiles }) };
   delete body.stream;
@@ -95,6 +102,10 @@ export function buildRequestBody({ model, messages, systemPrompt, settings = {},
   if (stream) {
     body.stream = true;
     if (streamUsage) body.stream_options = { include_usage: true };
+  }
+  if (Array.isArray(tools) && tools.length) {
+    body.tools = structuredClone(tools);
+    if (toolChoice) body.tool_choice = toolChoice;
   }
   if (Array.isArray(modalities) && modalities.length) body.modalities = [...modalities];
   if (audio && body.modalities?.includes('audio')) body.audio = { ...audio };
@@ -187,7 +198,8 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
   /**
    * One chat completion (streamed upstream when `stream` is on).
    * @param {object} request {model, messages (stored format), systemPrompt,
-   *   settings, sessionId, pricing?, files?, modalities?, audio?, extraBody?
+   *   settings, sessionId, pricing?, files?, modalities?, audio?, tools?,
+   *   toolChoice?, extraBody?
    *   (replaces config.extraBody), stream? (overrides config.stream)}
    * @param {AbortSignal} [signal] aborts the request (stop button)
    * @param {object} [options]

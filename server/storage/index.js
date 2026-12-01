@@ -37,6 +37,17 @@
 //                                            files of unknown conversations
 //                                            -> number removed
 //
+//   Workspace files (step 25): flat list of named files per workspace
+//   ("default" until projects exist). Primitives only: name rules, case-
+//   insensitive lookup, limits, versions and the lock are in workspace.js,
+//   the only caller.
+//   listWorkspaceFiles(ws)                   -> [{name, size, updatedAt}]
+//   getWorkspaceFile(ws, name)               -> {name, size, updatedAt, data} | null
+//   writeWorkspaceFile(ws, name, data)       create or replace (atomic)
+//   appendWorkspaceFile(ws, name, data)
+//   renameWorkspaceFile(ws, name, newName)   (a case-only change works too)
+//   deleteWorkspaceFile(ws, name)            -> true if it existed
+//
 //   Misc
 //   getLastSettings() / saveLastSettings(settings)   settings for new conversations
 //   getModelsCache() / saveModelsCache(data)          raw /models response + fetch date
