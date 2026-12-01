@@ -48,11 +48,15 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   pending.
 - **Step 25 implemented** (tool loop and workspace file tools,
   2026-12-01): mock tests, browser check and one real request (free
-  Nemotron, 3 rounds) done; user test (JAWS) pending. **Next**: step 26 (workspace pages, to detail with the
-  user first). Real paid image and audio
-  output tested on 2026-12-01 (see Progress log); large encrypted
-  reasoning blocks now stored apart. Steps 25-28 revised with the user
-  (2026-12-01).
+  Nemotron, 3 rounds) done; user test (JAWS) pending. Real paid image
+  and audio output tested on 2026-12-01 (see Progress log); large
+  encrypted reasoning blocks now stored apart. Steps 25-29 revised with
+  the user (2026-12-01).
+- **Step 26 implemented** (workspace page `/files`, any file type,
+  attachments saved to the workspace; 2026-12-01): tests and browser
+  check (mock) done; user test (JAWS, PDF opening in Chrome) pending.
+  **Next**: step 27 (web and conversation access, date; starts with
+  one cheap real request, with the user's agreement).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -990,7 +994,7 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   limits 10 MB / 100 MB, `replace_all`, glob, `search_files`,
   `workspaceAccess` in the parameters dialog, `get_datetime`; step 26
   "Save to my workspace"; new step 27 web / conversations / date with
-  OpenRouter server tools; step 28 projects).
+  OpenRouter server tools; step 28 projects; projects are now step 29).
 - 2026-12-01 — Step 25 implemented. `server/workspace.js` (name rules,
   case-insensitive NFC lookup, limits, content version = SHA-256 start,
   one lock per workspace, `onChange`) over storage primitives
@@ -1030,6 +1034,31 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   `call-<uuid>`, arguments as a JSON string), `read_file` with offset 1
   / limit 1, then a text answer quoting the line. Tool calls work in
   Chat Completions, streamed, with our tool messages sent back.
+- 2026-12-01 — Step 26 scope revised with the user: no view or edit
+  page (edit = download, change, upload again under the same name), any
+  file type in the workspace, every attached file also saved to the
+  workspace (same name replaced, whatever the access setting); Actions
+  links, "attach a workspace file" and "Save to my workspace" moved to a
+  new step 28; projects become step 29.
+- 2026-12-01 — Step 26 implemented. `workspace.js`: names = safety
+  rules only (no `<>:"/\|?*`, control characters, leading dot, `..`,
+  trailing dot / space, reserved names; 150 characters), kinds text /
+  image / audio / video / pdf / other; "other" files are text for the
+  tools when their content is UTF-8 without NUL (`isTextData`); rename
+  kind rule dropped; `toWorkspaceName()` cleans uploaded names. `POST
+  /attachments` also writes the file to the workspace and replies
+  `workspace: {name, replaced} | {error, text}` (shown in the
+  attachment list and announced). `/files` (views/files.js): usage,
+  upload (JS, one file at a time, `POST /files` raw body), list (50 per
+  page, by name), options menu; `/files/<name>` opens (text as
+  text/plain UTF-8, Windows-1252 decoded; SVG, images, audio, video
+  inline; all sandboxed, except inline PDF), `/download` always
+  attachment; rename / delete pages + dialogs (JSON replies carry
+  `text` and `focusId`). After an own change the page reloads (flash
+  + pending focus); `workspace` pushes (socket with `hello` null) show
+  the "files have changed" notice, announced once. "Files" link in the
+  header. The browser pane has no PDF viewer (download offered): inline
+  PDF in Chrome still to check by the user. 241 tests.
 
 ## 0. Architecture overview
 
@@ -2043,7 +2072,7 @@ Tasks:
       modules. Each file has a version (content hash) returned by reads,
       for the conflict checks of step 26. Writes serialised (one lock
       for the workspace). Every function takes a workspace id
-      ("default" for now) so step 28's projects need no migration.
+      ("default" for now) so step 29's projects need no migration.
 - [x] Names: flat, letters (any script), digits, space, `-_.`, one
       extension from a whitelist; no `/`, `\`, `..`, leading dot,
       control characters, reserved Windows names; case-insensitive
@@ -2161,38 +2190,57 @@ the rounds; a new conversation inherits the setting; tests pass. One
 short real request on a free model supporting tools, only if the user
 agrees (each round uses quota).
 
-### Step 26 — Workspace pages
+### Step 26 — Workspace page
 
-Pages for the user to manage the workspace of step 25, and attaching a
-workspace file to a message (user decision 2026-11-29). To detail with
-the user before implementing; planned content:
-- `/files`: H1 "Files", list (name link, size, date, options menu Open /
-  Download / Rename / Delete like the conversation menus), "New file"
-  and "Upload" links, used space against the limits; a "Files" link in
-  the header or the sidebar.
-- `/files/<name>`: rendered Markdown view (or code block for other
-  text), Download, Edit; `/files/<name>/edit`: labelled textarea + Save,
-  the form carries the version: on conflict (the model or another tab
-  changed the file) the page shows the error, keeps the user's text in
-  the textarea and offers "Save anyway". No version history.
-- Live: a file page whose file changes shows a notice with a reload
-  link (announced once through `announce()`), never replaces the
-  content under the user; the `/files` list is refreshed the same way.
-- Rename / delete with dialogs (JS) and pages (no JS), like the
-  conversations.
-- Links from the "Actions" list of step 25 to the file pages.
-- Attach a workspace file to a message (works without file tools): a
-  copy goes into the message attachments (its kind: text, image…).
-- "Save to my workspace" (user decision 2026-12-01) for message
-  attachments, generated files and code blocks (long ones at least;
-  next to Copy / Download): a dialog with the proposed name, editable
-  (error in the dialog if it exists or is invalid; "Replace" offered),
-  a page without JavaScript.
-- Binary files (images, audio, PDF): view page shows the image (`alt` =
-  name) or an `<audio controls>` player, Download, Rename, Delete; no
-  Edit. SVG shown in `<img>` only, served with the attachment safety
-  headers.
-- Works without JavaScript, both locales, tests.
+Pages for the user to manage the workspace of step 25. Scope revised
+with the user (2026-12-01): no view or edit page in the app (a file is
+edited by downloading it and uploading it again under the same name),
+no file type restriction, and every file attached in a conversation is
+also saved to the workspace. Links from the Actions list, attaching a
+workspace file and "Save to my workspace" moved to step 28.
+
+- [x] Any file type in the workspace (user decision): names keep the
+      safety rules (flat, no path or control characters, no Windows
+      forbidden character `<>:"/\|?*`, no leading dot, no `..`, not a
+      reserved Windows name) but any extension (or none) is accepted.
+      Kinds from the extension: text, image, audio, video, pdf, other;
+      an "other" file whose content is UTF-8 text (no NUL byte) is
+      readable and editable by the text tools; the rename kind rule is
+      dropped. Uploaded names are cleaned into valid ones
+      (`toWorkspaceName`).
+- [x] Every file attached in a conversation (`POST /attachments`) is
+      also written to the shared workspace, whatever the access setting;
+      a file with the same name (case-insensitive) is replaced without
+      asking. The message keeps its own copy (attachment storage, so
+      past messages are re-sent unchanged). The attachment list says
+      when a workspace file was replaced, or why the file could not be
+      saved there (limits); the attachment works anyway.
+- [x] `/files`: H1 "Files", space used against the limits, upload
+      (JavaScript only, like attachments: several files, same name =
+      replaced), list (pagination, sorted by name): name link (Open)
+      and info (kind, size, date), menu `<details>` "Options for
+      «name»" with Open / Download / Rename / Delete. "Files" link in
+      the header.
+- [x] Open (`/files/<name>`): shown by the browser. Text (and "other"
+      text) as `text/plain; charset=utf-8` (Markdown and HTML show
+      their source; non-UTF-8 text decoded as Windows-1252); images
+      (SVG included), audio, video with their type; all with
+      `nosniff` and the CSP sandbox, except PDF (the browser viewer does
+      not work in a sandbox; to check); other binary files downloaded.
+      Download (`/files/<name>/download`): always `attachment`.
+- [x] Rename / delete: modal dialogs with JavaScript (error in the
+      dialog, "exists" refused), pages without, like the conversations.
+- [x] Live: a `workspace` push shows a notice "The files have changed"
+      with a reload link on `/files`, announced once; never replaces
+      the list under the user. Own actions reload the page (flash +
+      focus kept).
+- [x] Both locales, README, tests.
+
+**Done when**: the user can list, open, download, upload (replacing),
+rename and delete workspace files with and without JavaScript (upload:
+with), files attached in a conversation appear in the workspace, any
+file type is accepted, the `/files` page shows a notice when the model
+or another tab changes a file; tests pass.
 
 ### Step 27 — Web and conversation access, date
 
@@ -2230,7 +2278,18 @@ soon as one access is given (no use without outside access).
       text says that past conversations are then sent to the provider.
 - [ ] Mock keywords, both locales, README, tests.
 
-### Step 28 — Projects (to detail when we get there)
+### Step 28 — Workspace links and saving (to detail when we get there)
+
+Moved from step 26 (user decision 2026-12-01):
+- Links from the "Actions" list of step 25 to the files (Open).
+- Attach a workspace file to a message (works without file tools): a
+  copy goes into the message attachments.
+- "Save to my workspace" for message attachments, generated files and
+  code blocks (next to Copy / Download): a dialog with the proposed
+  name, editable (error if it exists or is invalid; "Replace"
+  offered), a page without JavaScript.
+
+### Step 29 — Projects (to detail when we get there)
 
 User ideas (2026-12-01): a project is a partition: project A has no
 access to the files and conversations of project B; project

@@ -18,12 +18,22 @@ import {
   systemPromptArea, systemPromptList, systemPromptPageBody, systemPromptForm, systemPromptDeleteForm,
 } from './views/system-prompts.js';
 import { isModified, parseSystemPromptForm } from './system-prompts.js';
-import { cleanFileName, detectKind, clientAttachment, formatSize } from './attachments.js';
+import { cleanFileName, detectKind, clientAttachment, formatSize, decodeText } from './attachments.js';
 import { DEFAULTS } from './config.js';
+import { WorkspaceError, DEFAULT_WORKSPACE, toWorkspaceName, isTextData } from './workspace.js';
+import {
+  filesBody, fileDialogs, fileRenameBody, fileDeleteBody, workspaceErrorText, fileLinkId,
+} from './views/files.js';
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
 const DEFAULT_CONVERSATIONS_PER_PAGE = 25;
 const DEFAULT_MESSAGES_PER_PAGE = 20;
+const FILES_PER_PAGE = 50;
+
+/** File name for Content-Disposition's filename* (RFC 5987). */
+export function encodeFileName(name) {
+  return encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
 
 /** After deleting a conversation, never go back to one of its pages. */
 export function returnAfterDelete(returnUrl, conversationId) {
@@ -41,7 +51,7 @@ export function safeReturnUrl(value) {
 /** Models stand-in when the app is created without a models instance (tests). */
 const NO_MODELS = { nameOf: (id) => id, peek: () => null, list: async () => [], get: async () => null };
 
-export function createRouter({ config = {}, storage, jobs = null, chat = null, models = NO_MODELS, i18n }) {
+export function createRouter({ config = {}, storage, jobs = null, chat = null, models = NO_MODELS, i18n, workspace = chat?.workspace ?? null }) {
   const router = express.Router();
   const perPage = config.conversationsPerPage ?? DEFAULT_CONVERSATIONS_PER_PAGE;
   const messagesPerPage = config.messagesPerPage ?? DEFAULT_MESSAGES_PER_PAGE;
@@ -90,8 +100,9 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   }
 
   async function sendNotFound(req, res, kind) {
-    const title = req.t(kind === 'conversation' ? 'notFound.conversationTitle' : 'notFound.title');
-    const text = req.t(kind === 'conversation' ? 'notFound.conversationText' : 'notFound.text');
+    const key = { conversation: 'conversation', file: 'file' }[kind] ?? '';
+    const title = req.t(key ? `notFound.${key}Title` : 'notFound.title');
+    const text = req.t(key ? `notFound.${key}Text` : 'notFound.text');
     send(req, res, 404, { title, body: notFoundBody(req, { title, text }), sidebar: (await sidebarFor(req, undefined)).html });
   }
 
@@ -368,12 +379,28 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
         name = cleanFileName(name);
         const { kind, type } = detectKind({ name, type: req.get('Content-Type'), data });
         const meta = await storage.saveAttachment({ name, type, kind, data });
-        res.status(201).json(clientAttachment(req, meta));
+        res.status(201).json({ ...clientAttachment(req, meta), workspace: await saveToWorkspace(req, name, data) });
       } catch (error) {
         next(error);
       }
     });
   });
+
+  /**
+   * Every attached file is also written to the shared workspace (step 26,
+   * user decision): same name = replaced. The attachment works anyway.
+   * @returns {Promise<{name, replaced: boolean}|{error, text}|null>}
+   */
+  async function saveToWorkspace(req, name, data) {
+    if (!workspace) return null;
+    try {
+      const result = await workspace.write(DEFAULT_WORKSPACE, toWorkspaceName(name), data);
+      return { name: result.name, replaced: !result.created };
+    } catch (err) {
+      if (!(err instanceof WorkspaceError)) throw err;
+      return { error: err.code, text: workspaceErrorText(req, err) };
+    }
+  }
 
   router.delete('/attachments/:id', async (req, res) => {
     const existed = await storage.deletePendingAttachment(req.params.id);
@@ -685,6 +712,162 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     await storage.deleteSystemPrompt(prompt.id);
     if (!json) return res.redirect(303, safeReturnUrl(req.body?.return));
     res.json({ ok: true, id: prompt.id, name: prompt.name });
+  });
+
+  // ---- Workspace page (step 26). GET /files lists the files (?page=N);
+  // POST /files uploads one file (raw body, name in X-File-Name, like
+  // attachments; JSON reply); GET /files/<name> opens a file in the
+  // browser, /download downloads it; rename and delete: GET = page
+  // (without JavaScript), POST = action (JSON for app.js, else a redirect).
+
+  const filesReturn = (value) => (typeof value === 'string' && value ? safeReturnUrl(value) : '/files');
+
+  /** A workspace file (with its data), or null (missing or invalid name). */
+  async function findFile(name) {
+    try {
+      return await workspace.read(DEFAULT_WORKSPACE, name);
+    } catch (err) {
+      if (err instanceof WorkspaceError) return null;
+      throw err;
+    }
+  }
+
+  router.get('/files', async (req, res, next) => {
+    if (!workspace) return next();
+    const all = await workspace.list(DEFAULT_WORKSPACE);
+    const usage = await workspace.usage(DEFAULT_WORKSPACE);
+    const pagination = paginate(all.length, req.query.page, FILES_PER_PAGE);
+    send(req, res, 200, {
+      title: req.t('files.title'),
+      body: filesBody(req, { files: all.slice(pagination.start, pagination.end), usage, pagination, returnUrl: req.originalUrl }),
+      sidebar: (await sidebarFor(req, undefined, '/files', { page: pagination.page > 1 ? pagination.page : null })).html,
+      filesPage: true,
+      dialogs: fileDialogs(req),
+    });
+  });
+
+  router.post('/files', (req, res, next) => {
+    if (!workspace) return next();
+    const maxSize = workspace.limits.maxFileSize;
+    express.raw({ type: () => true, limit: maxSize })(req, res, async (err) => {
+      try {
+        if (err) {
+          const tooLarge = err.type === 'entity.too.large' || err.status === 413;
+          const error = tooLarge ? new WorkspaceError('too_large', { max: maxSize }) : null;
+          return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? 'too_large' : 'invalid_request', text: workspaceErrorText(req, error) });
+        }
+        const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        let name = '';
+        try { name = decodeURIComponent(req.get('X-File-Name') ?? ''); } catch { name = ''; }
+        if (data.length === 0) return res.status(400).json({ error: 'empty', text: workspaceErrorText(req, { code: 'empty' }) });
+        try {
+          const result = await workspace.write(DEFAULT_WORKSPACE, toWorkspaceName(name), data);
+          res.status(result.created ? 201 : 200).json({ ok: true, name: result.name, replaced: !result.created, focusId: fileLinkId(result.name) });
+        } catch (error) {
+          if (!(error instanceof WorkspaceError)) throw error;
+          res.status(400).json({ error: error.code, text: workspaceErrorText(req, error) });
+        }
+      } catch (error) {
+        next(error);
+      }
+    });
+  });
+
+  // Opened in the browser: text as plain text (Markdown and HTML show their
+  // source; never rendered as a page of this origin), images (SVG
+  // included), audio and video with their type, all sandboxed; PDF without
+  // the sandbox (the browser's viewer does not work in one); other binary
+  // files are downloaded.
+  const MEDIA_KINDS = new Set(['image', 'audio', 'video']);
+  const SANDBOX = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox";
+
+  function sendFile(res, file, { download = false } = {}) {
+    // SVG is text for the model, but shown as an image (scripts blocked by the sandbox).
+    const media = MEDIA_KINDS.has(file.kind) || file.type === 'image/svg+xml';
+    const isText = !media && (file.kind === 'text' || (file.kind === 'other' && isTextData(file.data)));
+    const inline = !download && (isText || media || file.kind === 'pdf');
+    res.set({
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(file.name)}`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    });
+    if (!(inline && file.kind === 'pdf')) res.set('Content-Security-Policy', SANDBOX);
+    if (inline && isText) {
+      // Any text encoding shown as UTF-8 (Windows-1252 when not UTF-8).
+      return res.type('text/plain; charset=utf-8').send(Buffer.from(decodeText(file.data), 'utf8'));
+    }
+    res.type(file.kind === 'other' ? 'application/octet-stream' : file.type).send(file.data);
+  }
+
+  router.get('/files/:name', async (req, res, next) => {
+    if (!workspace) return next();
+    const file = await findFile(req.params.name);
+    if (!file) return sendNotFound(req, res, 'file');
+    sendFile(res, file);
+  });
+
+  router.get('/files/:name/download', async (req, res, next) => {
+    if (!workspace) return next();
+    const file = await findFile(req.params.name);
+    if (!file) return sendNotFound(req, res, 'file');
+    sendFile(res, file, { download: true });
+  });
+
+  async function sendFileRenamePage(req, res, status, { name, value, error = null, returnUrl }) {
+    send(req, res, status, {
+      title: req.t('files.renameTitle', { name }),
+      body: fileRenameBody(req, { name, value, error, returnUrl }),
+      sidebar: (await sidebarFor(req, undefined)).html,
+    });
+  }
+
+  router.get('/files/:name/rename', async (req, res, next) => {
+    if (!workspace) return next();
+    const file = await findFile(req.params.name);
+    if (!file) return sendNotFound(req, res, 'file');
+    await sendFileRenamePage(req, res, 200, { name: file.name, value: file.name, returnUrl: filesReturn(req.query.return) });
+  });
+
+  router.post('/files/:name/rename', form, async (req, res, next) => {
+    if (!workspace) return next();
+    const returnUrl = filesReturn(req.body?.return);
+    const value = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    try {
+      const result = await workspace.rename(DEFAULT_WORKSPACE, req.params.name, value);
+      if (!wantsJson(req)) return res.redirect(303, returnUrl);
+      res.json({ ok: true, name: result.name, newName: result.newName, focusId: fileLinkId(result.newName) });
+    } catch (err) {
+      if (!(err instanceof WorkspaceError)) throw err;
+      // The current name is invalid or missing: the file does not exist.
+      const missing = err.code === 'not_found' || (err.code === 'invalid_name' && err.params?.name !== value);
+      if (wantsJson(req)) return res.status(missing ? 404 : 400).json({ error: err.code, text: workspaceErrorText(req, err) });
+      if (missing) return sendNotFound(req, res, 'file');
+      await sendFileRenamePage(req, res, 400, { name: req.params.name, value, error: workspaceErrorText(req, err), returnUrl });
+    }
+  });
+
+  router.get('/files/:name/delete', async (req, res, next) => {
+    if (!workspace) return next();
+    const file = await findFile(req.params.name);
+    if (!file) return sendNotFound(req, res, 'file');
+    send(req, res, 200, {
+      title: req.t('files.deleteTitle'),
+      body: fileDeleteBody(req, { name: file.name, returnUrl: filesReturn(req.query.return) }),
+      sidebar: (await sidebarFor(req, undefined)).html,
+    });
+  });
+
+  router.post('/files/:name/delete', form, async (req, res, next) => {
+    if (!workspace) return next();
+    try {
+      const result = await workspace.remove(DEFAULT_WORKSPACE, req.params.name);
+      if (!wantsJson(req)) return res.redirect(303, filesReturn(req.body?.return));
+      res.json({ ok: true, name: result.name });
+    } catch (err) {
+      if (!(err instanceof WorkspaceError)) throw err;
+      if (wantsJson(req)) return res.status(404).json({ error: err.code, text: workspaceErrorText(req, err) });
+      return sendNotFound(req, res, 'file');
+    }
   });
 
   router.get('/lang/:code', (req, res) => {

@@ -72,8 +72,19 @@ everyone.
   per answer, the last one asking for a text answer. Stop works between
   rounds; after a stop or an error the rounds already done are kept.
   There is no undo: a file the model deleted or replaced is lost. Files
-  are stored in `<dataDir>/workspace/default/` (text files, images,
-  audio, PDF; 100 files, 10 MB per file, 100 MB in all by default).
+  are stored in `<dataDir>/workspace/default/` (any file type; 100
+  files, 10 MB per file, 100 MB in all by default). Files of an unknown
+  type are readable by the model when their content is text.
+- Files page (link "Files" in the header): the workspace files with
+  their size and date; open (shown by the browser: text as plain text,
+  so Markdown and HTML show their source; images, audio, video, PDF),
+  download, rename, delete (with and without JavaScript), upload
+  (JavaScript only). There is no editor: download a file, change it,
+  upload it again under the same name to replace it. Every file attached
+  to a message is also saved to the workspace, whatever the access
+  setting, replacing a file of the same name (the message keeps its own
+  copy). The page shows a notice when the model or another tab changes
+  the files.
 - Conversation totals: answers, tokens, cost, context usage.
 - Stop button; on stop or error, the unanswered message is put back in
   the text field, and its attached files in the list.

@@ -6,15 +6,15 @@
 // serialises the writes. Files are kept through the storage interface.
 //
 // A workspace id is passed everywhere ("default" until projects exist,
-// step 28), so no data migration will be needed.
+// step 29), so no data migration will be needed.
 
 import { createHash } from 'node:crypto';
 import { DEFAULTS } from './config.js';
 
 export const DEFAULT_WORKSPACE = 'default';
-export const MAX_NAME_LENGTH = 100;
+export const MAX_NAME_LENGTH = 150;
 
-/** Text files (UTF-8): readable and editable by the model. SVG is text. */
+/** Known text types (UTF-8): readable and editable by the model. SVG is text. */
 export const TEXT_TYPES = Object.freeze({
   md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', log: 'text/plain',
   json: 'application/json', csv: 'text/csv', tsv: 'text/tab-separated-values',
@@ -24,16 +24,20 @@ export const TEXT_TYPES = Object.freeze({
   sql: 'application/sql', sh: 'text/plain', ps1: 'text/plain', bat: 'text/plain', tex: 'text/plain',
 });
 
-/** Binary files: listed, renamed, deleted; refused by the text tools. */
+/** Known binary types (any other extension is "other"). */
 export const BINARY_TYPES = Object.freeze({
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
-  wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac',
+  wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', flac: 'audio/flac',
+  m4a: 'audio/mp4', aac: 'audio/aac',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
   pdf: 'application/pdf',
 });
 
 const RESERVED_NAMES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
-// Letters (any script) and their combining marks, digits, space, - _ .
-const NAME_CHARS = /^[\p{L}\p{M}\p{N} _.-]+$/u;
+// Characters Windows refuses in a file name, and control characters.
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN_CHARS = /[<>:"/\\|?*\u0000-\u001f\u007f]/u;
+const FORBIDDEN_CHARS_ALL = new RegExp(FORBIDDEN_CHARS.source, 'gu');
 
 export class WorkspaceError extends Error {
   /**
@@ -56,15 +60,17 @@ export function extensionOf(name) {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
-/** Kind of a file from its name: text | image | audio | pdf, null if not allowed. */
+/**
+ * Kind of a file from its name: text | image | audio | video | pdf |
+ * other (unknown extension: text if its content is UTF-8 text).
+ */
 export function fileKind(name) {
   const ext = extensionOf(String(name));
   if (Object.hasOwn(TEXT_TYPES, ext)) return 'text';
   const type = Object.hasOwn(BINARY_TYPES, ext) ? BINARY_TYPES[ext] : null;
-  if (!type) return null;
-  if (type.startsWith('image/')) return 'image';
-  if (type.startsWith('audio/')) return 'audio';
-  return 'pdf';
+  if (!type) return 'other';
+  if (type === 'application/pdf') return 'pdf';
+  return type.split('/')[0];
 }
 
 /** Media type of a workspace file (from its extension). */
@@ -78,27 +84,63 @@ export const normalizeName = (name) => (typeof name === 'string' ? name.normaliz
 
 /**
  * Why a file name is refused, or null when it is valid: flat (no folder),
- * letters of any script, digits, space, "-", "_", "."; no leading dot, no
- * "..", no leading or trailing space, not a reserved Windows name, and an
- * extension from TEXT_TYPES or BINARY_TYPES.
- * @returns {null|'empty'|'too_long'|'characters'|'dots'|'spaces'|'reserved'|'extension'}
+ * no control character nor any of < > : " / \ | ? *, no leading dot, no
+ * "..", no trailing dot, no leading or trailing space, not a reserved
+ * Windows name. Any extension (or none) is accepted.
+ * @returns {null|'empty'|'too_long'|'characters'|'dots'|'spaces'|'reserved'}
  */
 export function nameProblem(name) {
   if (typeof name !== 'string' || !name) return 'empty';
   const n = normalizeName(name);
   if (n.length > MAX_NAME_LENGTH) return 'too_long';
-  if (!NAME_CHARS.test(n)) return 'characters';
+  if (FORBIDDEN_CHARS.test(n)) return 'characters';
   if (n.startsWith('.') || n.includes('..') || n.endsWith('.')) return 'dots';
   if (n !== n.trim()) return 'spaces';
   if (RESERVED_NAMES.test(n.split('.')[0].trim())) return 'reserved';
-  if (!fileKind(n)) return 'extension';
   return null;
+}
+
+/**
+ * A valid workspace name made from any file name (uploads): path and
+ * forbidden characters removed or replaced, dots and spaces trimmed,
+ * shortened to MAX_NAME_LENGTH (the extension kept), "_" before a
+ * reserved name; "file" when nothing is left.
+ */
+export function toWorkspaceName(value) {
+  let name = normalizeName(typeof value === 'string' ? value : '');
+  name = name.split(/[\\/]/).pop() ?? '';
+  name = name.replace(FORBIDDEN_CHARS_ALL, '_').replace(/\.{2,}/g, '.').trim();
+  name = name.replace(/^[.\s]+/, '').replace(/[.\s]+$/, '');
+  if (name.length > MAX_NAME_LENGTH) {
+    const ext = extensionOf(name);
+    const keep = ext && ext.length < 20 ? `.${ext}` : '';
+    name = name.slice(0, MAX_NAME_LENGTH - keep.length).replace(/[.\s]+$/, '') + keep;
+  }
+  if (!name) return 'file';
+  if (RESERVED_NAMES.test(name.split('.')[0].trim())) name = `_${name}`;
+  return nameProblem(name) ? 'file' : name;
 }
 
 /** Version of a content: start of its SHA-256 (changes with every edit). */
 export function fileVersion(data) {
   return createHash('sha256').update(data).digest('hex').slice(0, 16);
 }
+
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** True when data is UTF-8 text without NUL bytes (an "other" file read as text). */
+export function isTextData(data) {
+  if (data.includes(0)) return false;
+  try {
+    utf8.decode(data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Kinds that may hold text: known text types, and unknown ones (checked on content). */
+export const mayBeText = (kind) => kind === 'text' || kind === 'other';
 
 /** UTF-8 text of a file (a byte order mark is dropped). */
 export function decodeText(data) {
@@ -193,10 +235,13 @@ export function createWorkspace({ storage, config = {}, onChange = () => {} }) {
     return { name: file.name, kind: fileKind(file.name), type: fileType(file.name), size: file.size, updatedAt: file.updatedAt, version: fileVersion(file.data), data: file.data };
   }
 
-  /** A text file: read() + text; binary files are refused. */
+  /**
+   * A text file: read() + text; binary files are refused (a file of
+   * unknown type is text when its content is UTF-8 text).
+   */
   async function readText(workspaceId, name) {
     const file = await read(workspaceId, name);
-    if (file.kind !== 'text') throw new WorkspaceError('binary', { name: file.name, kind: file.kind });
+    if (file.kind !== 'text' && !(file.kind === 'other' && isTextData(file.data))) throw new WorkspaceError('binary', { name: file.name, kind: file.kind });
     return { ...file, text: decodeText(file.data) };
   }
 
@@ -213,14 +258,14 @@ export function createWorkspace({ storage, config = {}, onChange = () => {} }) {
 
   /**
    * Create or replace a file. Text content (string) is refused for a
-   * binary name. ifVersion: the version the caller read (step 26 pages);
+   * known binary type (image, audio, video, PDF). ifVersion: the version the caller read (step 26 pages);
    * a different current version is a conflict.
    * @returns {Promise<{name, size, created: boolean, version}>}
    */
   function write(workspaceId, name, content, { ifVersion = null } = {}) {
     const clean = checkName(name);
     return withLock(workspaceId, async () => {
-      if (typeof content === 'string' && fileKind(clean) !== 'text') throw new WorkspaceError('binary', { name: clean, kind: fileKind(clean) });
+      if (typeof content === 'string' && !mayBeText(fileKind(clean))) throw new WorkspaceError('binary', { name: clean, kind: fileKind(clean) });
       const existing = await find(workspaceId, clean);
       if (ifVersion !== null) {
         const current = existing ? await storage.getWorkspaceFile(workspaceId, existing.name) : null;
@@ -243,8 +288,12 @@ export function createWorkspace({ storage, config = {}, onChange = () => {} }) {
   function append(workspaceId, name, text) {
     const clean = checkName(name);
     return withLock(workspaceId, async () => {
-      if (fileKind(clean) !== 'text') throw new WorkspaceError('binary', { name: clean, kind: fileKind(clean) });
+      if (!mayBeText(fileKind(clean))) throw new WorkspaceError('binary', { name: clean, kind: fileKind(clean) });
       const existing = await find(workspaceId, clean);
+      if (existing && fileKind(existing.name) === 'other') {
+        const current = await storage.getWorkspaceFile(workspaceId, existing.name);
+        if (current && !isTextData(current.data)) throw new WorkspaceError('binary', { name: existing.name, kind: 'other' });
+      }
       const data = toBuffer(text);
       const size = (existing?.size ?? 0) + data.length;
       await checkLimits(workspaceId, clean, size, existing);
@@ -278,8 +327,8 @@ export function createWorkspace({ storage, config = {}, onChange = () => {} }) {
   }
 
   /**
-   * Rename a file (any kind); a case-only change is allowed. The kind must
-   * stay the same (a text file cannot become an image).
+   * Rename a file (any kind, any new extension); a case-only change is
+   * allowed.
    * @returns {Promise<{name, newName}>}
    */
   function rename(workspaceId, name, newName) {
@@ -287,7 +336,6 @@ export function createWorkspace({ storage, config = {}, onChange = () => {} }) {
     const to = checkName(newName);
     return withLock(workspaceId, async () => {
       const entry = await mustFind(workspaceId, from);
-      if ((fileKind(entry.name) === 'text') !== (fileKind(to) === 'text')) throw new WorkspaceError('invalid_name', { name: to, problem: 'kind' });
       const other = await find(workspaceId, to);
       if (other && other.name !== entry.name) throw new WorkspaceError('exists', { name: other.name });
       if (entry.name !== to) {

@@ -9,7 +9,7 @@
 // read (list_files, read_file, search_files, get_datetime), write (all).
 
 import vm from 'node:vm';
-import { WorkspaceError, DEFAULT_WORKSPACE, TEXT_TYPES, BINARY_TYPES } from './workspace.js';
+import { WorkspaceError, DEFAULT_WORKSPACE, mayBeText } from './workspace.js';
 import { DEFAULTS } from './config.js';
 
 export const WORKSPACE_ACCESS = Object.freeze(['none', 'read', 'write']);
@@ -24,11 +24,11 @@ const SEARCH_MAX_LINE = 10_000;
 /** Time given to a regular expression search (ms). */
 const REGEX_TIMEOUT_MS = 2000;
 
-const NAME_RULES = `Flat names (no folders): letters, digits, spaces, "-", "_", ".", ending with one of these extensions: ${Object.keys(TEXT_TYPES).join(', ')} (text) or ${Object.keys(BINARY_TYPES).join(', ')} (binary: images, audio, PDF).`;
+const NAME_RULES = 'Flat names (no folders), any extension: no control characters, none of < > : " / \\ | ? *, no leading dot, no "..", no trailing dot or space, not a reserved Windows name (con, nul, com1...).';
 
 const DEFINITIONS = {
   list_files: {
-    description: 'List the files of the workspace (name, kind, size, last change) and the space left. The workspace is persistent and shared between conversations.',
+    description: 'List the files of the workspace (name, kind, size, last change) and the space left. Kinds: text, image, audio, video, pdf, other (unknown type: readable as text when its content is text). The workspace is persistent and shared between conversations.',
     parameters: {
       type: 'object',
       properties: { pattern: { type: 'string', description: 'Optional name filter: * matches any characters, ? one character, case-insensitive (e.g. "*.md").' } },
@@ -104,19 +104,19 @@ const DEFINITIONS = {
     },
   },
   rename_file: {
-    description: 'Rename a file (text or binary).',
+    description: 'Rename a file (any kind).',
     parameters: {
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Current file name.' },
-        new_name: { type: 'string', description: 'New file name, same kind (text or binary).' },
+        new_name: { type: 'string', description: 'New file name.' },
       },
       required: ['name', 'new_name'],
       additionalProperties: false,
     },
   },
   delete_file: {
-    description: 'Delete a file (text or binary). This cannot be undone.',
+    description: 'Delete a file (any kind). This cannot be undone.',
     parameters: {
       type: 'object',
       properties: { name: { type: 'string', description: 'File name.' } },
@@ -157,16 +157,14 @@ export function globToRegExp(pattern) {
   return new RegExp(`^${source}$`, 'iu');
 }
 
-const kindArticle = (kind) => (kind === 'image' ? 'an image' : kind === 'audio' ? 'an audio file' : kind === 'pdf' ? 'a PDF file' : 'a binary file');
+const kindArticle = (kind) => ({ image: 'an image', audio: 'an audio file', video: 'a video', pdf: 'a PDF file' })[kind] ?? 'a binary file';
 
 /** Text sent to the model for a workspace error. */
 export function errorText(err) {
   const p = err.params ?? {};
   switch (err.code) {
     case 'invalid_name':
-      return p.problem === 'kind'
-        ? `Cannot rename to "${p.name}": a text file must keep a text extension and a binary file a binary one.`
-        : `Invalid file name "${p.name}". ${NAME_RULES}`;
+      return `Invalid file name "${p.name}". ${NAME_RULES}`;
     case 'not_found': return `File not found: ${p.name}. Call list_files to see the files.`;
     case 'exists': return `A file named ${p.name} already exists.`;
     case 'binary': return `${p.name} is ${kindArticle(p.kind)}: it cannot be read or written as text.`;
@@ -335,7 +333,7 @@ export function createToolRunner({ workspace, config = {} }) {
       const regex = boolArg(args, 'regex');
       const pattern = stringArg(args, 'pattern', { required: false });
       const re = pattern ? globToRegExp(pattern) : null;
-      const names = (await workspace.list(ws)).filter((f) => f.kind === 'text' && (!re || re.test(f.name))).map((f) => f.name);
+      const names = (await workspace.list(ws)).filter((f) => mayBeText(f.kind) && (!re || re.test(f.name))).map((f) => f.name);
       const files = [];
       for (const name of names) {
         try {

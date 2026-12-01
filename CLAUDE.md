@@ -329,7 +329,7 @@ accessibility checks". Run them only when the user asks.
   message at the end (user's first choice). On = focus never moves
   (`focusOnAnswer` forced to `never`); no announcement at the start.
 - Workspace and tools (step 25): one shared workspace ("default" id
-  passed everywhere for step 28), only through `server/workspace.js`
+  passed everywhere for step 29), only through `server/workspace.js`
   (name rules, case-insensitive NFC lookup, limits, version hash, one
   lock) over storage primitives. Setting `workspaceAccess` none | read |
   write (parameters dialog, fieldset "Access"; tools sent only for a
@@ -345,6 +345,23 @@ accessibility checks". Run them only when the user asks.
   back in the textarea, "No final answer" notice. Actions shown in a
   collapsed `<details>` "Actions (N)" before the content; stats summed
   with "Requests: N". `workspace` pushed to every socket on a change.
+- Workspace page (step 26, user decisions): no view or edit page in
+  the app (edit = download, change, upload again under the same name).
+  Any file type: names follow safety rules only (`nameProblem`,
+  `toWorkspaceName` for uploads); kinds text | image | audio | video |
+  pdf | other, an "other" file is text for the tools when its content
+  is UTF-8 without NUL. Every file attached in a conversation is also
+  written to the workspace (same name replaced without asking, whatever
+  the access setting; the message keeps its own copy); the attachment
+  list says when it replaced a file or why it was not saved. `/files`
+  ("Files" link in the header): usage, upload (JS only), list with an
+  options `<details>` (Open / Download / Rename / Delete, dialogs with
+  JS, pages without). Open = shown by the browser: text as
+  `text/plain; charset=utf-8` (Markdown / HTML show their source), SVG
+  and media inline, all with `nosniff` + CSP sandbox, except inline PDF
+  (no sandbox, the viewer needs it); other binary files downloaded.
+  Own changes reload the page (flash + pending focus); `workspace`
+  pushes show a notice with a reload link, announced once.
 - Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
   `maxMessageLength`, `maxTitleLength` (characters),
   `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`

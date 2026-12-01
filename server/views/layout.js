@@ -1,4 +1,5 @@
-// Page layout: skip link, banner (app name, sidebar toggle, language menu),
+// Page layout: skip link, banner (app name, "Files" link, sidebar toggle,
+// language menu),
 // conversation sidebar (<nav>), <main>, then the option dialogs. Every page
 // goes through it. The dialogs come after <main> so that the CSS rule
 // ".sidebar[hidden] + main" (collapsed sidebar) keeps matching.
@@ -153,8 +154,11 @@ ${hrefFor ? renderPagination(req, pagination, { label: req.t('pagination.convers
  * @param {object} [options.clientConfig] settings for app.js (JSON in the page)
  * @param {number} [options.maxTitleLength] title field of the rename dialog
  * @param {object} options.i18n i18n instance (languages, client strings)
+ * @param {boolean} [options.filesPage] the workspace page (/files): marks
+ *   <main> for app.js (WebSocket for change notices) and the header link
+ * @param {*} [options.dialogs] more dialogs after <main>
  */
-export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, maxTitleLength, i18n }) {
+export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, maxTitleLength, i18n, filesPage = false, dialogs = '' }) {
   const appName = req.t('app.name');
   return html`<!doctype html>
 <html lang="${req.locale}">
@@ -172,15 +176,17 @@ export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPromp
 <div class="page">
 <header class="banner">
 <a class="app-name" href="/">${appName}</a>
+<a class="files-link" href="/files"${filesPage ? html` aria-current="page"` : ''}>${req.t('files.title')}</a>
 ${sidebarHtml ? html`<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>${req.t('sidebar.toggle')}</button>` : ''}
 ${languageMenu(req, i18n.languages())}
 </header>
 ${sidebarHtml}
-<main id="main" tabindex="-1"${conversationId === undefined ? '' : html` data-conversation-id="${conversationId ?? ''}"`}>
+<main id="main" tabindex="-1"${conversationId === undefined ? '' : html` data-conversation-id="${conversationId ?? ''}"`}${filesPage ? html` data-files-page` : ''}>
 ${body}
 <div id="live-status" class="live-status" role="status"></div>
 </main>
 ${sidebarHtml ? optionDialogs(req, { maxTitleLength }) : ''}
+${dialogs}
 ${hasPrompt ? html`${modelDialog(req)}
 ${parametersDialog(req)}
 ${systemPromptDialog(req)}` : ''}

@@ -285,6 +285,18 @@
 
   const MODALITY_OF_KIND = { image: 'image', file: 'file', audio: 'audio', video: 'video' };
 
+  /**
+   * Every attached file is saved to the workspace too (upload reply
+   * `workspace`): text when it replaced a workspace file or could not be
+   * saved there, else null.
+   */
+  function workspaceNote(a) {
+    const w = a?.workspace;
+    if (!w) return null;
+    if (w.error) return t('attachmentNotInWorkspace', { reason: w.text || t('fileActionFailed') });
+    return w.replaced ? t('attachmentReplacesWorkspace', { name: w.name }) : null;
+  }
+
   function createAttachments() {
     const box = document.getElementById('attachments');
     const input = document.getElementById('attachment-input');
@@ -337,12 +349,18 @@
       const mark = document.createElement('span');
       mark.className = 'attachment-refused';
       mark.textContent = ` – ${t('attachmentNotAccepted')}`;
+      // Saved to the workspace too (upload reply only): say when a file
+      // was replaced there, or why it could not be saved.
+      const note = workspaceNote(a);
+      const noteEl = document.createElement('span');
+      noteEl.className = 'attachment-workspace';
+      noteEl.textContent = note ? ` – ${note}` : '';
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'attachment-remove';
       button.textContent = t('attachmentRemove');
       button.setAttribute('aria-label', t('attachmentRemoveLabel', { name: a.name }));
-      li.append(name, info, mark, ' ', button);
+      li.append(name, info, ...(note ? [noteEl] : []), mark, ' ', button);
       updateMark(li, a);
       listEl.append(li);
       updateTitle();
@@ -422,6 +440,10 @@
       const parts = [];
       if (added.length === 1) parts.push(t('attachmentAdded', { name: added[0].name }));
       else if (added.length > 1) parts.push(t('attachmentsAdded', { n: added.length }));
+      for (const a of added) {
+        const note = workspaceNote(a);
+        if (note) parts.push(t('attachmentWorkspaceNote', { name: a.name, note }));
+      }
       if (added.some((a) => !accepted(a))) parts.push(t('attachmentsUnsupported', { names: refused().map((a) => a.name).join(', ') }));
       parts.push(...errors);
       if (parts.length) announce(parts.join(' '));
@@ -1157,6 +1179,7 @@
     if (!response.ok || !data.ok) {
       const err = new Error(data.error || 'failed');
       err.code = data.error || 'failed';
+      err.text = typeof data.text === 'string' ? data.text : '';
       throw err;
     }
     return data;
@@ -1384,6 +1407,211 @@
       if (item) removeItem(item, item.contains(document.activeElement));
       if (currentId() === msg.conversationId) announce(t('deletedElsewhere'));
     });
+  }
+
+  // ---- Workspace page (/files): upload (JavaScript only, like
+  // attachments), rename and delete dialogs (pages without JavaScript).
+  // After a change made here the page is reloaded (the list is rendered by
+  // the server) with the announcement in the flash and the focus kept on
+  // the matching element. Changes made elsewhere (the model, another tab)
+  // arrive as `workspace` pushes: a notice with a reload link is shown and
+  // announced once; the list is never replaced under the user.
+
+  function setupFiles(main, connection) {
+    if (!main?.hasAttribute('data-files-page')) return;
+    let busy = 0; // own changes in progress: their pushes are ignored
+    const notice = document.getElementById('files-changed');
+
+    function showChanged() {
+      if (busy || !notice || !notice.hidden) return;
+      notice.hidden = false;
+      announce(t('filesChanged'));
+    }
+
+    function reloadWith(text, focusId) {
+      if (text) setFlash(text);
+      if (focusId) setPendingFocus(focusId);
+      location.reload();
+    }
+
+    // ---- Upload: one file at a time (files with the same name replace
+    // each other in order). Without failure the page is reloaded; with
+    // failures they stay shown next to the field.
+    const box = document.getElementById('files-upload');
+    const input = document.getElementById('files-input');
+    const errorEl = document.getElementById('files-upload-error');
+    if (box && input && errorEl) {
+      box.hidden = false;
+      const maxSize = Number(box.dataset.maxSize) || 0;
+      const maxSizeText = box.dataset.maxSizeText || '';
+      input.addEventListener('change', async () => {
+        const files = [...(input.files ?? [])];
+        input.value = '';
+        if (!files.length) return;
+        errorEl.hidden = true;
+        busy++;
+        const done = [];
+        const errors = [];
+        for (const file of files) {
+          const failed = (reason) => errors.push(t('fileUploadFailed', { name: file.name, reason }));
+          if (maxSize && file.size > maxSize) {
+            failed(t('fileTooLarge', { size: maxSizeText }));
+            continue;
+          }
+          if (file.size === 0) {
+            failed(t('fileUploadEmpty'));
+            continue;
+          }
+          try {
+            const response = await fetch('/files', {
+              method: 'POST',
+              headers: {
+                Accept: 'application/json',
+                'Content-Type': file.type || 'application/octet-stream',
+                'X-File-Name': encodeURIComponent(file.name),
+              },
+              body: file,
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) failed(data.text || t('fileActionFailed'));
+            else done.push(data);
+          } catch {
+            failed(t('fileActionFailed'));
+          }
+        }
+        const parts = [];
+        if (done.length === 1) parts.push(t(done[0].replaced ? 'fileReplaced' : 'fileUploaded', { name: done[0].name }));
+        else if (done.length > 1) parts.push(t('filesUploaded', { n: done.length }));
+        if (!errors.length) {
+          reloadWith(parts.join(' '), 'files-input');
+          return;
+        }
+        busy--;
+        errorEl.textContent = errors.join(' ');
+        errorEl.hidden = false;
+        if (done.length) showChanged();
+        announce([...parts, ...errors].join(' '));
+      });
+    }
+
+    // ---- Rename and delete dialogs (errors inside the dialog: the live
+    // region is inert behind it).
+    const renameDialog = document.getElementById('file-rename-dialog');
+    const renameForm = document.getElementById('file-rename-dialog-form');
+    const renameHeading = document.getElementById('file-rename-dialog-heading');
+    const renameInput = document.getElementById('file-rename-dialog-name');
+    const renameError = document.getElementById('file-rename-dialog-error');
+    const deleteDialog = document.getElementById('file-delete-dialog');
+    let active = null; // {dialog, item, opener, url}
+
+    function closeDialog() {
+      const current = active;
+      active = null;
+      if (current?.dialog.open) current.dialog.close();
+      return current;
+    }
+
+    function cancelDialog() {
+      closeDialog()?.opener.focus();
+    }
+
+    function setRenameError(text) {
+      renameError.textContent = text ?? '';
+      renameError.hidden = !text;
+      if (text) {
+        renameInput.setAttribute('aria-invalid', 'true');
+        renameInput.setAttribute('aria-describedby', 'file-rename-dialog-error');
+      } else {
+        renameInput.removeAttribute('aria-invalid');
+        renameInput.removeAttribute('aria-describedby');
+      }
+    }
+
+    main.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('a.file-rename-link, a.file-delete-link');
+      const item = link?.closest('li.file-item');
+      if (!link || !item) return;
+      const isRename = link.classList.contains('file-rename-link');
+      const dialog = isRename ? renameDialog : deleteDialog;
+      if (!dialog || typeof dialog.showModal !== 'function' || (isRename && !(renameForm && renameInput && renameError && renameHeading))) return;
+      event.preventDefault();
+      const name = item.dataset.name;
+      active = { dialog, item, opener: link, url: link.pathname };
+      if (isRename) {
+        renameHeading.textContent = t('fileRenameTitle', { name });
+        renameInput.value = name;
+        setRenameError(null);
+        dialog.showModal();
+        renameInput.focus();
+        // The name without its extension is selected.
+        const dot = name.lastIndexOf('.');
+        renameInput.setSelectionRange(0, dot > 0 ? dot : name.length);
+      } else {
+        const text = document.getElementById('file-delete-dialog-text');
+        if (text) text.textContent = t('fileDeleteText', { name });
+        dialog.showModal();
+      }
+    });
+
+    let renaming = false;
+    renameForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!active || active.dialog !== renameDialog || renaming) return;
+      const value = renameInput.value.trim();
+      if (!value) {
+        setRenameError(t('fileEmptyName'));
+        renameInput.focus();
+        return;
+      }
+      const { item, url } = active;
+      renaming = true;
+      busy++;
+      try {
+        const reply = await postJson(url, { name: value });
+        closeDialog();
+        reloadWith(t('fileRenamed', { name: item.dataset.name, newName: reply.newName }), reply.focusId);
+      } catch (err) {
+        busy--;
+        setRenameError(err.text || t('fileActionFailed'));
+        renameInput.focus();
+      } finally {
+        renaming = false;
+      }
+    });
+    renameDialog?.querySelector('.dialog-cancel')?.addEventListener('click', cancelDialog);
+
+    deleteDialog?.querySelector('form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (event.submitter?.value !== 'confirm') {
+        cancelDialog();
+        return;
+      }
+      const current = closeDialog();
+      if (!current) return;
+      const { item, opener, url } = current;
+      // After the reload, the focus goes to the next file, else the previous one.
+      const neighbour = (item.nextElementSibling ?? item.previousElementSibling)?.querySelector('a.file-link');
+      busy++;
+      try {
+        await postJson(url);
+        reloadWith(t('fileDeleted', { name: item.dataset.name }), neighbour?.id ?? 'main');
+      } catch (err) {
+        busy--;
+        announce(err.text || t('fileActionFailed'));
+        opener.focus();
+      }
+    });
+
+    for (const dialog of [renameDialog, deleteDialog]) {
+      dialog?.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        cancelDialog();
+      });
+      dialog?.addEventListener('close', () => { if (active?.dialog === dialog) cancelDialog(); });
+    }
+
+    connection?.on('workspace', showChanged);
   }
 
   // ---- Model choice: the "Change model" link opens a modal dialog whose
@@ -1861,6 +2089,11 @@
   if (main && main.hasAttribute('data-conversation-id')) {
     connection = createConnection(main.getAttribute('data-conversation-id') || null);
     setupChat(connection, main);
+  } else if (main && main.hasAttribute('data-files-page')) {
+    // The workspace page subscribes to no conversation; it only listens
+    // to the `workspace` pushes sent to every socket.
+    connection = createConnection(null);
+    setupFiles(main, connection);
   }
   setupConversationOptions(main, connection);
   if (main) setupModelChoice(main, connection);

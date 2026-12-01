@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  createWorkspace, nameProblem, fileKind, fileVersion, WorkspaceError, DEFAULT_WORKSPACE,
+  createWorkspace, nameProblem, fileKind, toWorkspaceName, fileVersion, WorkspaceError, DEFAULT_WORKSPACE,
 } from '../server/workspace.js';
 import {
   createToolRunner, toolDefinitions, toolNames, workspacePrompt, globToRegExp, notRunResult, dateTimeInfo,
@@ -32,14 +32,15 @@ async function setup(config = {}) {
   return { storage, dataDir, workspace, changes, call, json };
 }
 
-test('names: letters of any script, flat, whitelisted extension, no traversal or reserved names', () => {
-  for (const ok of ['notes.md', 'Mes notes 2026.md', `r${E_ACUTE}sum${E_ACUTE}.txt`, 'data_v2.json', 'photo.JPG', 'plan.v2.md', 'logo.svg', 'son.wav']) {
+test('names: flat, any extension, no traversal, forbidden characters or reserved names', () => {
+  for (const ok of ['notes.md', 'Mes notes 2026.md', `r${E_ACUTE}sum${E_ACUTE}.txt`, 'data_v2.json', 'photo.JPG', 'plan.v2.md', 'logo.svg', 'son.wav',
+    'notes', 'run.exe', "Rapport d'ete (1) #2 & co.docx", 'a+b,c;d=e[1].txt']) {
     assert.equal(nameProblem(ok), null, ok);
   }
   const bad = {
     '': 'empty', 'a/b.md': 'characters', 'a\\b.md': 'characters', '../x.md': 'characters', '..md': 'dots', '.hidden.md': 'dots',
-    'x..md': 'dots', 'notes': 'extension', 'run.exe': 'extension', 'con.md': 'reserved', 'LPT1.txt': 'reserved',
-    ' a.md': 'spaces', 'a:b.md': 'characters', [`a${String.fromCharCode(7)}.md`]: 'characters', [`${'x'.repeat(98)}.md`]: 'too_long',
+    'x..md': 'dots', 'a.': 'dots', 'a<b.md': 'characters', 'a|b.md': 'characters', 'a?.md': 'characters', 'a*.md': 'characters', 'a"b.md': 'characters', 'con.md': 'reserved', 'LPT1.txt': 'reserved',
+    ' a.md': 'spaces', 'a:b.md': 'characters', [`a${String.fromCharCode(7)}.md`]: 'characters', [`${'x'.repeat(148)}.md`]: 'too_long',
   };
   for (const [name, problem] of Object.entries(bad)) assert.equal(nameProblem(name), problem, JSON.stringify(name));
   assert.equal(fileKind('a.md'), 'text');
@@ -47,7 +48,35 @@ test('names: letters of any script, flat, whitelisted extension, no traversal or
   assert.equal(fileKind('a.png'), 'image');
   assert.equal(fileKind('a.mp3'), 'audio');
   assert.equal(fileKind('a.pdf'), 'pdf');
-  assert.equal(fileKind('a.exe'), null);
+  assert.equal(fileKind('a.mp4'), 'video');
+  assert.equal(fileKind('a.exe'), 'other');
+  assert.equal(fileKind('Makefile'), 'other');
+});
+
+test('toWorkspaceName makes a valid name from any uploaded name', () => {
+  const cases = {
+    'notes.md': 'notes.md', 'C:\\Users\\me\\a b.txt': 'a b.txt', '../x.md': 'x.md', '.env': 'env', 'a:b?.txt': 'a_b_.txt',
+    'con.txt': '_con.txt', '  ... ': 'file', '': 'file', 'x...y.md': 'x.y.md', 'end. ': 'end',
+  };
+  for (const [from, to] of Object.entries(cases)) assert.equal(toWorkspaceName(from), to, JSON.stringify(from));
+  const long = toWorkspaceName(`${'y'.repeat(300)}.pdf`);
+  assert.equal(long.length, 150);
+  assert.ok(long.endsWith('y.pdf'));
+  assert.equal(toWorkspaceName(`a${String.fromCharCode(7)}b.md`), 'a_b.md');
+});
+
+test('files of unknown type: text tools work when the content is text', async () => {
+  const { workspace, storage } = await setup();
+  await workspace.write(WS, 'main.rs', 'fn main() {}');
+  assert.equal((await workspace.readText(WS, 'main.rs')).text, 'fn main() {}');
+  await workspace.append(WS, 'main.rs', ' // end');
+  await workspace.edit(WS, 'main.rs', 'main', 'start');
+  assert.equal((await workspace.readText(WS, 'main.rs')).text, 'fn start() {} // end');
+  await storage.writeWorkspaceFile(WS, 'blob.bin', Buffer.from([0, 1, 2, 0xff]));
+  await assert.rejects(workspace.readText(WS, 'blob.bin'), (e) => e.code === 'binary' && e.params.kind === 'other');
+  await assert.rejects(workspace.append(WS, 'blob.bin', 'x'), (e) => e.code === 'binary');
+  await assert.rejects(workspace.write(WS, 'x.mp4', 'text'), (e) => e.code === 'binary' && e.params.kind === 'video');
+  assert.equal((await workspace.write(WS, 'blob.bin', Buffer.from([1, 2]))).created, false, 'binary replaced');
 });
 
 test('storage confines names to the workspace directory', async () => {
@@ -109,7 +138,8 @@ test('rename and delete: any kind, case-only rename, conflicts', async () => {
   await workspace.write(WS, 'b.md', 'B');
   await storage.writeWorkspaceFile(WS, 'photo.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   await assert.rejects(workspace.rename(WS, 'a.md', 'B.md'), (e) => e.code === 'exists');
-  await assert.rejects(workspace.rename(WS, 'a.md', 'a.png'), (e) => e.code === 'invalid_name' && e.params.problem === 'kind');
+  await workspace.rename(WS, 'b.md', 'b.txt');
+  await workspace.rename(WS, 'b.txt', 'b.md');
   assert.deepEqual(await workspace.rename(WS, 'a.md', 'A.md'), { name: 'a.md', newName: 'A.md' });
   assert.deepEqual((await workspace.list(WS)).map((f) => f.name), ['A.md', 'b.md', 'photo.png']);
   await workspace.rename(WS, 'photo.png', 'image.png');
