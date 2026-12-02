@@ -22,10 +22,11 @@ import { snapshotOf } from './system-prompts.js';
 import { unsupportedKinds, attachmentIds, clientAttachment } from './attachments.js';
 import { isValidId } from './storage/index.js';
 import { extractGenerated } from './generated.js';
-import { DEFAULTS } from './config.js';
+import { DEFAULTS, serverToolsEnabled } from './config.js';
 import { createTitler, addTitleUsage, AUTO_TITLE_MAX_LENGTH } from './titles.js';
 import { createWorkspace, DEFAULT_WORKSPACE } from './workspace.js';
-import { createToolRunner, toolDefinitions, workspacePrompt, notRunResult } from './tools.js';
+import { createToolRunner, toolDefinitions, toolsPrompt, accessOf, notRunResult } from './tools.js';
+import { extractCitations } from './citations.js';
 
 /**
  * Tool calls of an answer that can be run (a function name). Calls without
@@ -118,7 +119,7 @@ async function releaseOf(storage, conversationId, message) {
 const storedAttachment = ({ id, name, type, size, kind }) => ({ id, name, type, size, kind });
 
 export function defaultSettings(config) {
-  return { model: config.defaultModel, temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none' };
+  return { model: config.defaultModel, temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false };
 }
 
 /**
@@ -158,7 +159,17 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
   const workspace = givenWorkspace ?? createWorkspace({
     storage, config, onChange: (change) => notifyAll({ type: 'workspace', ...change }),
   });
-  const toolRunner = createToolRunner({ workspace, config });
+  // OpenRouter server tools (step 27): web access, date.
+  const serverTools = serverToolsEnabled(config);
+  const toolRunner = createToolRunner({
+    workspace,
+    config,
+    conversations: {
+      list: (options) => storage.listConversations(options),
+      get: (conversationId) => storage.getConversation(conversationId),
+      rename: (conversationId, title) => rename(conversationId, title),
+    },
+  });
 
   /** New output of a streamed answer: publish at most every liveInterval. */
   function progress(id, message) {
@@ -312,13 +323,14 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
       const displayIndex = displayCount(conversation.messages) - 1;
 
       const model = models?.peek(conversation.settings.model) ?? null;
-      const settings = effectiveSettings(conversation.settings, model);
+      const settings = effectiveSettings(conversation.settings, model, { serverTools });
       // Tools: only with an access and a model supporting them; the system
-      // prompt sent then says that the workspace exists.
-      const access = settings.workspaceAccess;
-      const tools = toolDefinitions(access);
+      // prompt sent then says what the accesses give (workspace,
+      // conversations, web).
+      const access = accessOf(settings, serverTools);
+      const tools = toolDefinitions(access, config);
       const baseSystem = conversation.systemPrompt?.content ?? null;
-      const systemPrompt = tools ? [baseSystem, workspacePrompt(access)].filter((s) => typeof s === 'string' && s.trim()).join('\n\n') : baseSystem;
+      const systemPrompt = tools ? [baseSystem, toolsPrompt(access)].filter((s) => typeof s === 'string' && s.trim()).join('\n\n') : baseSystem;
       const request = {
         model: conversation.settings.model,
         messages: conversation.messages,
@@ -329,6 +341,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
         pricing: tokenPricing(model),
         modalities: requestModalities(model, { audio: streaming }),
         audio: { voice: config.audioVoice ?? DEFAULTS.audioVoice, format: config.audioFormat ?? DEFAULTS.audioFormat },
+        maxToolCalls: config.maxServerToolCalls ?? DEFAULTS.maxServerToolCalls,
       };
       const systemPromptName = conversation.systemPrompt?.name ?? null;
       if (streamToBrowser) live.set(id, { index: displayIndex + 1, message: null, sent: { content: 0, reasoning: 0 }, timer: null, last: 0, continued: false });
@@ -363,7 +376,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
       if (!calls.length) return r;
       const results = [];
       for (const call of calls) {
-        results.push(signal.aborted ? notRunResult(call) : await toolRunner.run(call, { access: turn.access, workspaceId: DEFAULT_WORKSPACE }));
+        results.push(signal.aborted ? notRunResult(call) : await toolRunner.run(call, { access: turn.access, workspaceId: DEFAULT_WORKSPACE, conversationId: id }));
       }
       const stored = await withLock(id, () => storeRound(id, turn, r, calls, results));
       if (!stored) throw new LlmError('aborted', 'The conversation no longer exists');
@@ -380,7 +393,10 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
 
   /** Stored assistant message of a result (raw message as returned). */
   async function assistantRecord(id, r, systemPromptName, { incomplete = null } = {}) {
-    const { raw, generated, dropped, reasoningData } = await storeGenerated(id, r.message);
+    const stored = await storeGenerated(id, r.message);
+    const { generated, dropped, reasoningData } = stored;
+    // Web citations (step 27) are kept apart: shown as "Sources", never re-sent.
+    const { raw, citations } = extractCitations(stored.raw);
     const answer = {
       role: 'assistant',
       date: new Date().toISOString(),
@@ -398,6 +414,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
     if (generated.length) answer.generated = generated;
     if (dropped) answer.droppedFiles = dropped;
     if (reasoningData.length) answer.reasoningData = reasoningData;
+    if (citations.length) answer.citations = citations;
     return answer;
   }
 

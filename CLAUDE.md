@@ -362,6 +362,24 @@ accessibility checks". Run them only when the user asks.
   (no sandbox, the viewer needs it); other binary files downloaded.
   Own changes reload the page (flash + pending focus); `workspace`
   pushes show a notice with a reload link, announced once.
+- Web and conversation access (step 27): settings `webAccess`,
+  `conversationsAccess` (booleans, off by default, inherited; radio
+  groups No / Yes in the "Access" fieldset; only for a tools model).
+  Web = OpenRouter server tools only (`serverTools` auto | true |
+  false, auto = host openrouter.ai; never a local web search):
+  `openrouter:web_search` / `openrouter:web_fetch`, `max_tool_calls`
+  from `maxServerToolCalls`; their calls never come back to us.
+  Date: `openrouter:datetime` (server time zone) with server tools,
+  else our `get_datetime`, as soon as one access is given. Server
+  tool use shown from `usage.server_tool_use_details` (Actions lines
+  + "Web searches" stat). `url_citation` annotations moved out of raw
+  into `citations: [{url, title}]` (`server/citations.js`), shown as
+  "Sources (N)" after the content, never re-sent. Conversation tools
+  (`list_conversations`, `search_conversations`, `read_conversation`
+  over display messages, `rename_conversation` of the current one
+  through `chat.rename`: titleSource user). Accesses handled as one
+  object (`accessOf` / `normalizeAccess` in tools.js); `features =
+  {serverTools}` passed to the parameters functions.
 - Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
   `maxMessageLength`, `maxTitleLength` (characters),
   `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`

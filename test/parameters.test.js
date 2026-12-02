@@ -57,15 +57,15 @@ test('availableParameters: according to supported_parameters and reasoning info'
   assert.equal(availableParameters(model('openrouter/free')).defaultTemperature, null, 'null default ignored');
 
   const unknown = availableParameters(null);
-  assert.deepEqual(unknown, { temperature: true, tools: false, maxTokens: true, reasoning: null, defaultTemperature: null, maxOutput: null });
+  assert.deepEqual(unknown, { temperature: true, tools: false, web: false, maxTokens: true, reasoning: null, defaultTemperature: null, maxOutput: null });
 });
 
 test('effectiveSettings: parameters the model does not accept are not sent', () => {
   const settings = { model: 'x', temperature: 0.5, maxTokens: 100, reasoningEffort: 'high' };
-  assert.deepEqual(effectiveSettings(settings, model('openai/gpt-6.2-astra-pro')), { ...settings, temperature: null, workspaceAccess: 'none' });
-  assert.deepEqual(effectiveSettings(settings, model('mistralai/pixtral-large-2502')), { ...settings, reasoningEffort: null, workspaceAccess: 'none' });
+  assert.deepEqual(effectiveSettings(settings, model('openai/gpt-6.2-astra-pro')), { ...settings, temperature: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
+  assert.deepEqual(effectiveSettings(settings, model('mistralai/pixtral-large-2502')), { ...settings, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
   assert.equal(effectiveSettings({ ...settings, reasoningEffort: 'low' }, model('google/gemini-nano-banana-2.1')).reasoningEffort, null, 'effort not offered');
-  assert.deepEqual(effectiveSettings(settings, null), { ...settings, reasoningEffort: null, workspaceAccess: 'none' }, 'unknown model: no reasoning');
+  assert.deepEqual(effectiveSettings(settings, null), { ...settings, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false }, 'unknown model: no reasoning');
   // Workspace access: only with a model supporting tools.
   assert.equal(effectiveSettings({ ...settings, workspaceAccess: 'read' }, model('openai/gpt-6.2-astra-pro')).workspaceAccess, 'read');
   assert.equal(effectiveSettings({ ...settings, workspaceAccess: 'write' }, model('mistralai/pixtral-large-2502')).workspaceAccess, 'none', 'no tools: no access');
@@ -89,13 +89,13 @@ test('number parsing: comma or dot, digit group separators', () => {
 test('parseParametersForm: values, empty = default, errors, parameters not offered left out', () => {
   const astra = model('openai/gpt-6.2-astra-pro');
   assert.deepEqual(parseParametersForm({ temperature: '1', maxTokens: '2 000', reasoningEffort: 'high' }, astra).patch,
-    { maxTokens: 2000, reasoningEffort: 'high', workspaceAccess: 'none' }, 'temperature not offered: not changed');
-  assert.deepEqual(parseParametersForm({ maxTokens: '', reasoningEffort: '', workspaceAccess: 'write' }, astra).patch, { maxTokens: null, reasoningEffort: null, workspaceAccess: 'write' });
+    { maxTokens: 2000, reasoningEffort: 'high', workspaceAccess: 'none', conversationsAccess: false }, 'temperature not offered: not changed');
+  assert.deepEqual(parseParametersForm({ maxTokens: '', reasoningEffort: '', workspaceAccess: 'write' }, astra).patch, { maxTokens: null, reasoningEffort: null, workspaceAccess: 'write', conversationsAccess: false });
   assert.deepEqual(parseParametersForm({ workspaceAccess: 'admin' }, astra).errors.workspaceAccess, 'invalid_access');
   assert.equal(parseParametersForm({ workspaceAccess: 'write' }, model('mistralai/pixtral-large-2502')).patch.workspaceAccess, undefined, 'no tools: not changed');
   const bad = parseParametersForm({ maxTokens: '200000', reasoningEffort: 'none' }, astra);
   assert.deepEqual(bad.errors, { maxTokens: 'max_tokens_range', reasoningEffort: 'invalid_effort' }, 'above the model maximum; none not offered (mandatory)');
-  assert.deepEqual(bad.values, { maxTokens: '200000', reasoningEffort: 'none', workspaceAccess: '' });
+  assert.deepEqual(bad.values, { maxTokens: '200000', reasoningEffort: 'none', workspaceAccess: '', conversationsAccess: '' });
 
   const unknown = parseParametersForm({ temperature: '2,5', maxTokens: String(MAX_TOKENS_LIMIT), reasoningEffort: 'high' }, null);
   assert.deepEqual(unknown.errors, { temperature: 'temperature_range' });
@@ -261,7 +261,7 @@ test('saving: stored per conversation and as last settings, pushed, errors retur
   assert.equal(r.data.ok, true);
   assert.equal(r.data.summary, 'température 0,4, tokens max 512, raisonnement faible');
   const stored = (await storage.getConversation(c.id)).settings;
-  assert.deepEqual(stored, { model: '~deepseek/deepseek-pro-latest', temperature: 0.4, maxTokens: 512, reasoningEffort: 'low', workspaceAccess: 'none' });
+  assert.deepEqual(stored, { model: '~deepseek/deepseek-pro-latest', temperature: 0.4, maxTokens: 512, reasoningEffort: 'low', workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
   assert.deepEqual(await storage.getLastSettings(), { ...stored, systemPromptId: null }, 'with the system prompt in effect');
   const msg = await pushed;
   assert.equal(msg.parametersSummary, 'temperature 0.4, max tokens 512, reasoning low', 'pushed in the socket language');
@@ -278,7 +278,7 @@ test('saving: stored per conversation and as last settings, pushed, errors retur
   const plain = await request('POST', `/c/${c.id}/parameters`, { body: { temperature: '', maxTokens: '', reasoningEffort: '', return: `/c/${c.id}` } });
   assert.equal(plain.status, 303);
   assert.equal(plain.location, `/c/${c.id}`);
-  assert.deepEqual((await storage.getConversation(c.id)).settings, { model: '~deepseek/deepseek-pro-latest', temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none' });
+  assert.deepEqual((await storage.getConversation(c.id)).settings, { model: '~deepseek/deepseek-pro-latest', temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
   const page = await request('POST', `/c/${c.id}/parameters`, { body: { temperature: 'x', return: '/' } });
   assert.equal(page.status, 400);
   assert.ok(page.body.includes('error-summary'));

@@ -86,6 +86,19 @@
 //   #tool-fail    HTTP 500 once tool results came back (error after a round)
 //   #tool-loop    list_files at every round, never a text answer (round
 //                 limit); with #slow, time to press stop between rounds
+//   #tool-conv-list    list_conversations
+//   #tool-conv-search  search_conversations for "mock"
+//   #tool-conv-read    read_conversation of the first id (UUID) in the
+//                      message, else "unknown-id"
+//   #tool-conv-rename  rename_conversation to "Renamed by the mock"
+//   Server tools (step 27; real shapes: fixtures/servertools-stream.real.json):
+//   the text answer names the OpenRouter server tools offered
+//   (body.tools items of type "openrouter:..." and max_tool_calls).
+//   #web          with openrouter:web_search offered: the answer carries
+//                 3 url_citation annotations (streamed before the content,
+//                 like OpenRouter) and usage.server_tool_use_details (one
+//                 search, plus the date when openrouter:datetime is
+//                 offered); 0.005 USD added to the cost
 //   #strict       strict provider (like Groq): a top-level property outside
 //                 the standard Chat Completions set (session_id, reasoning…)
 //                 is rejected with HTTP 400, body copied from a real Groq
@@ -250,7 +263,8 @@ export function createMockServer({ delay = 800, slow = 15000, strict = false, ve
     const second = names[1] ?? 'renamed.md';
     const nl = String.fromCharCode(10);
     const calls = [];
-    for (const keyword of (text.match(/#tool-[a-z]+/g) || [])) {
+    const id = text.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] ?? 'unknown-id';
+    for (const keyword of (text.match(/#tool-[a-z-]+/g) || [])) {
       let name = null;
       let args = {};
       switch (keyword) {
@@ -264,6 +278,10 @@ export function createMockServer({ delay = 800, slow = 15000, strict = false, ve
         case '#tool-rename': name = 'rename_file'; args = { name: first, new_name: second }; break;
         case '#tool-delete': name = 'delete_file'; args = { name: first }; break;
         case '#tool-error': name = offered.has('write_file') ? 'write_file' : 'read_file'; args = null; break;
+        case '#tool-conv-list': name = 'list_conversations'; break;
+        case '#tool-conv-search': name = 'search_conversations'; args = { query: 'mock' }; break;
+        case '#tool-conv-read': name = 'read_conversation'; args = { id }; break;
+        case '#tool-conv-rename': name = 'rename_conversation'; args = { title: 'Renamed by the mock' }; break;
         default: break;
       }
       if (!name || !offered.has(name)) continue;
@@ -304,6 +322,29 @@ ${BUTTONS_BLOCK}`;
       const lines = results.map((m, i) => `${i + 1}. ${String(m.content ?? '').slice(0, 300).replace(/\s+/g, ' ')}`);
       content = `Mock answer after ${results.length} tool result${results.length === 1 ? '' : 's'}.${nl}${nl}${lines.join(nl)}${lines.length ? nl + nl : ''}Tools offered: ${offered.size ? [...offered].join(', ') : 'none'}${body.tool_choice ? ` (tool_choice: ${body.tool_choice})` : ''}.${nl}`;
     }
+    // OpenRouter server tools offered (run by OpenRouter: never sent back as tool calls).
+    const serverTools = (Array.isArray(body.tools) ? body.tools : []).map((t) => t?.type).filter((t) => typeof t === 'string' && t.startsWith('openrouter:'));
+    const annotations = [];
+    let serverUse = null;
+    if (keywords.has('#web')) {
+      const nl = String.fromCharCode(10);
+      if (serverTools.includes('openrouter:web_search')) {
+        const pages = [
+          ['https://example.com/mock-search/first', 'First mock search result'],
+          ['https://example.org/docs/page?id=2', 'Second result: documentation page'],
+          ['https://www.example.net/news/third', ''],
+        ];
+        for (const [url, title] of pages) {
+          annotations.push({ type: 'url_citation', url_citation: { url, title, start_index: 0, end_index: 0, content: `Excerpt of ${url} (mock).`, uncited: true } });
+        }
+        const date = serverTools.includes('openrouter:datetime') ? 1 : 0;
+        serverUse = { web_search_requests: 1, tool_calls_requested: 1 + date, tool_calls_executed: 1 + date };
+        content = `Mock answer from a web search: three pages found (see the sources).${nl}${nl}According to the first result, this is a mock 【https://example.com/mock-search/first】.${nl}`;
+      } else content = `No web search: openrouter:web_search was not offered.${String.fromCharCode(10)}`;
+    }
+    if (serverTools.length && (keywords.has('#web') || toolKeywords)) {
+      content += `${String.fromCharCode(10)}Server tools offered: ${serverTools.join(', ')}${body.max_tool_calls ? ` (max_tool_calls: ${body.max_tool_calls})` : ''}.${String.fromCharCode(10)}`;
+    }
     if (keywords.has('#empty')) content = '';
 
     const wantsImage = keywords.has('#image') || (Array.isArray(body.modalities) && body.modalities.includes('image'));
@@ -333,6 +374,7 @@ ${BUTTONS_BLOCK}`;
       : null;
 
     const message = { role: 'assistant', content, refusal: null };
+    if (annotations.length) message.annotations = annotations;
     if (images.length) message.images = images;
     if (keywords.has('#audio')) {
       message.content = '';
@@ -358,7 +400,7 @@ ${BUTTONS_BLOCK}`;
     const free = isFree(body.model);
     const promptCost = free ? 0 : ((promptTokens - cachedTokens) * 1e-6 + cachedTokens * 0.25e-6);
     const completionCost = free ? 0 : completionTokens * 2e-6;
-    const cost = Number((promptCost + completionCost).toFixed(10));
+    const cost = Number((promptCost + completionCost + (serverUse ? 0.005 : 0)).toFixed(10));
 
     const finish = keywords.has('#length') ? 'length' : 'stop';
     const response = {
@@ -386,6 +428,7 @@ ${BUTTONS_BLOCK}`;
         },
         completion_tokens_details: { reasoning_tokens: reasoningTokens, image_tokens: 0, audio_tokens: 0 },
       };
+      if (serverUse) response.usage.server_tool_use_details = serverUse;
       if (keywords.has('#nocost')) {
         delete response.usage.cost;
         delete response.usage.cost_details;
@@ -428,6 +471,8 @@ ${BUTTONS_BLOCK}`;
         chunks.push(chunk({ role: 'assistant', content: '', reasoning: p, reasoning_details: [{ type: 'reasoning.text', text: p, format: 'unknown', index: 0 }] }));
       }
     }
+    // Citations: one annotation per chunk, before the content (as OpenRouter does).
+    for (const a of message.annotations ?? []) chunks.push(chunk({ role: 'assistant', content: '', annotations: [a] }));
     for (const p of pieces(message.content ?? '', 16)) chunks.push(chunk({ role: 'assistant', content: p }));
     // Tool calls: id, type and name first, then the arguments in pieces.
     (message.tool_calls ?? []).forEach((call, index) => {
@@ -579,7 +624,7 @@ ${BUTTONS_BLOCK}`;
     const { messages, ...params } = body;
     const system = messages.find((m) => m.role === 'system');
     log(`[mock] chat: model=${body.model} messages=${messages.length}${system ? ` system=${JSON.stringify(textOf(system.content).slice(0, 40))}` : ''} ` +
-      `params=${JSON.stringify({ ...params, ...(params.tools ? { tools: params.tools.map((t) => t?.function?.name) } : {}) })}${keywords.size ? ` keywords=${[...keywords].join(',')}` : ''}`);
+      `params=${JSON.stringify({ ...params, ...(params.tools ? { tools: params.tools.map((t) => t?.function?.name ?? t?.type) } : {}) })}${keywords.size ? ` keywords=${[...keywords].join(',')}` : ''}`);
     if (verbose) log(JSON.stringify(body, null, 2));
 
     if (strict || keywords.has('#strict')) {

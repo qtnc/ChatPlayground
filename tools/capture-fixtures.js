@@ -11,6 +11,12 @@
 //   node tools/capture-fixtures.js [options] stream [model]
 //       ONE streamed chat completion (uses quota!), same prompt as "chat":
 //       the raw SSE text is saved (chat-stream.real.json, field "sse").
+//   node tools/capture-fixtures.js [options] servertools [model] [--no-stream]
+//       ONE chat completion (uses quota and a little money: one Parallel
+//       "turbo" web search, about 0.001 USD) with OpenRouter server tools
+//       (openrouter:datetime, openrouter:web_search, openrouter:web_fetch)
+//       mixed with one function tool; streamed unless --no-stream
+//       (servertools-stream.real.json / servertools.real.json).
 //
 // Options:
 //   --config <file>   configuration file (default: config.json)
@@ -31,7 +37,7 @@ import { buildRequestBody } from '../server/llm.js';
 const FIXTURES_DIR = path.join(ROOT_DIR, 'mock', 'fixtures');
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
-  options: { config: { type: 'string' }, prefix: { type: 'string' } },
+  options: { config: { type: 'string' }, prefix: { type: 'string' }, 'no-stream': { type: 'boolean' } },
 });
 const { config, getApiKey } = loadConfig({ configPath: opts.config });
 const fixtureName = (name) => (opts.prefix ? `${opts.prefix}-${name}` : name);
@@ -135,12 +141,53 @@ async function captureStream(model) {
   save(`chat-stream-${res.ok ? 'success' : 'error'}.real.json`, { request, status: res.status, rateLimit, sse });
 }
 
+async function captureServerTools(model) {
+  const stream = !opts['no-stream'];
+  const tools = [
+    { type: 'openrouter:datetime', parameters: { timezone: 'Europe/Zurich' } },
+    { type: 'openrouter:web_search', parameters: { engine: 'parallel', mode: 'turbo', max_results: 3 } },
+    { type: 'openrouter:web_fetch', parameters: { engine: 'openrouter', max_content_tokens: 4000 } },
+    {
+      type: 'function',
+      function: {
+        name: 'list_files',
+        description: 'List the files of the user workspace.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+      },
+    },
+  ];
+  const request = buildRequestBody({
+    model,
+    messages: [userMsg('What is the date and time now? Then search the web once for the latest Node.js LTS version and answer in two short sentences, citing your source.')],
+    systemPrompt: 'You are a concise assistant.',
+    settings: { maxTokens: 2000 },
+    sessionId: randomUUID(),
+    extraBody: config.extraBody,
+    compat: compat(),
+    stream,
+    streamUsage: config.streamUsage ?? true,
+    tools,
+  });
+  request.max_tool_calls = 4;
+  const started = Date.now();
+  const res = await fetch(new URL('chat/completions', config.baseUrl), {
+    method: 'POST', headers: { ...headers(), Accept: stream ? 'text/event-stream' : 'application/json' }, body: JSON.stringify(request),
+  });
+  const text = await res.text();
+  console.log(`HTTP ${res.status} in ${Date.now() - started} ms, ${text.length} characters, content-type ${res.headers.get('content-type')}`);
+  let body = null;
+  if (!stream) { try { body = JSON.parse(text); } catch { body = { nonJsonBody: text }; } }
+  const rateLimit = Object.fromEntries([...res.headers].filter(([k]) => k.startsWith('x-ratelimit') || k === 'retry-after'));
+  save(`servertools${stream ? '-stream' : ''}.real.json`, { request, status: res.status, rateLimit, ...(stream ? { sse: text } : { body }) });
+}
+
 const [cmd, arg] = positionals;
 if (cmd === 'models') await captureModels();
 else if (cmd === 'chat') await captureChat(arg || config.defaultModel);
 else if (cmd === 'followup') await captureFollowup(arg || config.defaultModel);
 else if (cmd === 'stream') await captureStream(arg || config.defaultModel);
+else if (cmd === 'servertools') await captureServerTools(arg || config.defaultModel);
 else {
-  console.error('Usage: node tools/capture-fixtures.js [--config file] [--prefix name] models | chat [model] | followup [model] | stream [model]');
+  console.error('Usage: node tools/capture-fixtures.js [--config file] [--prefix name] models | chat [model] | followup [model] | stream [model] | servertools [model] [--no-stream]');
   process.exit(1);
 }

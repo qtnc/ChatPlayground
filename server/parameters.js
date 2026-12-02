@@ -12,6 +12,9 @@
 // Access (step 25): workspaceAccess none | read | write, offered only for a
 // model supporting tools; with another model no tool is sent (the stored
 // value is kept, like the parameters).
+// Step 27: webAccess and conversationsAccess (booleans), also only for a
+// model supporting tools; web access also needs OpenRouter server tools
+// (features.serverTools, config serverTools).
 
 import { WORKSPACE_ACCESS } from './tools.js';
 
@@ -36,11 +39,12 @@ const effortRank = (e) => {
 /**
  * Parameters offered for a model.
  * @param {object|null} model normalised model (models.js), null if unknown
- * @returns {{temperature: boolean, maxTokens: boolean, tools: boolean,
+ * @param {object} [features] {serverTools: boolean}
+ * @returns {{temperature: boolean, maxTokens: boolean, tools: boolean, web: boolean,
  *   reasoning: null|{efforts: string[], defaultEffort: string|null},
  *   defaultTemperature: number|null, maxOutput: number|null}}
  */
-export function availableParameters(model) {
+export function availableParameters(model, features = {}) {
   const supported = model?.supportedParameters ?? [];
   const known = supported.length > 0;
   let reasoning = null;
@@ -58,6 +62,7 @@ export function availableParameters(model) {
   return {
     temperature: !known || supported.includes('temperature'),
     tools: model?.tools === true,
+    web: model?.tools === true && features.serverTools === true,
     maxTokens: !known || supported.includes('max_tokens') || supported.includes('max_completion_tokens'),
     reasoning,
     defaultTemperature: typeof defaultTemperature === 'number' && Number.isFinite(defaultTemperature) ? defaultTemperature : null,
@@ -69,13 +74,15 @@ export function availableParameters(model) {
  * Settings sent upstream: parameters the model does not accept are left
  * out (provider default). Other settings (model…) are unchanged.
  */
-export function effectiveSettings(settings, model) {
-  const available = availableParameters(model);
+export function effectiveSettings(settings, model, features = {}) {
+  const available = availableParameters(model, features);
   const out = { ...settings };
   if (!available.temperature) out.temperature = null;
   if (!available.maxTokens) out.maxTokens = null;
   if (!available.reasoning || !available.reasoning.efforts.includes(settings?.reasoningEffort)) out.reasoningEffort = null;
   out.workspaceAccess = available.tools && WORKSPACE_ACCESS.includes(settings?.workspaceAccess) ? settings.workspaceAccess : 'none';
+  out.webAccess = available.web && settings?.webAccess === true;
+  out.conversationsAccess = available.tools && settings?.conversationsAccess === true;
   return out;
 }
 
@@ -101,14 +108,15 @@ export function parseWholeNumber(text) {
  * read; the others are not part of the patch (stored values are kept).
  * An empty field (or the "default" choice) means provider default (null).
  * @param {object} body form fields {temperature, maxTokens, reasoningEffort,
- *   workspaceAccess}
+ *   workspaceAccess, webAccess, conversationsAccess ("yes" / "no")}
  * @param {object|null} model normalised model
+ * @param {object} [features] {serverTools}
  * @returns {{patch: object, errors: object, values: object}}
  *   errors: field -> error code (temperature_range, max_tokens_range,
  *   invalid_effort, invalid_access); values: the typed texts, to show the form again
  */
-export function parseParametersForm(body, model) {
-  const available = availableParameters(model);
+export function parseParametersForm(body, model, features = {}) {
+  const available = availableParameters(model, features);
   const patch = {};
   const errors = {};
   const values = {};
@@ -148,6 +156,16 @@ export function parseParametersForm(body, model) {
     if (!value) patch.workspaceAccess = 'none';
     else if (WORKSPACE_ACCESS.includes(value)) patch.workspaceAccess = value;
     else errors.workspaceAccess = 'invalid_access';
+    const yesNo = (name, offered) => {
+      if (!offered) return;
+      const v = field(name);
+      values[name] = v;
+      if (!v || v === 'no') patch[name] = false;
+      else if (v === 'yes') patch[name] = true;
+      else errors[name] = 'invalid_access';
+    };
+    yesNo('webAccess', available.web);
+    yesNo('conversationsAccess', true);
   }
   return { patch, errors, values };
 }

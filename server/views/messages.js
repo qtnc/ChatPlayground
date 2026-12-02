@@ -109,7 +109,15 @@ function sumUsage(messages) {
   const usages = messages.map((m) => m.usage).filter((u) => u && typeof u === 'object');
   if (!usages.length) return null;
   const pick = (f) => sumOf(usages.map(f)) ?? undefined;
+  const server = usages.some((u) => u.server_tool_use_details && typeof u.server_tool_use_details === 'object');
   return {
+    ...(server ? {
+      server_tool_use_details: {
+        web_search_requests: pick((u) => u.server_tool_use_details?.web_search_requests),
+        tool_calls_requested: pick((u) => u.server_tool_use_details?.tool_calls_requested),
+        tool_calls_executed: pick((u) => u.server_tool_use_details?.tool_calls_executed),
+      },
+    } : {}),
     prompt_tokens: pick((u) => u.prompt_tokens),
     completion_tokens: pick((u) => u.completion_tokens),
     total_tokens: pick((u) => u.total_tokens),
@@ -118,16 +126,57 @@ function sumUsage(messages) {
   };
 }
 
+const count = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
+
+/**
+ * Calls of OpenRouter server tools (step 27), from the usage of the
+ * requests (their calls never come back to us): web searches, and the
+ * other calls (date, web page fetch: not told apart by OpenRouter).
+ * @returns {Array<object>} actions {tool: 'web_search' | 'server_tools', count}
+ */
+export function serverToolActions(messages) {
+  let searches = 0;
+  let calls = 0;
+  for (const m of messages) {
+    const d = m?.role === 'assistant' ? m.usage?.server_tool_use_details : null;
+    if (!d || typeof d !== 'object') continue;
+    const s = count(d.web_search_requests);
+    searches += s;
+    calls += Math.max(0, (count(d.tool_calls_executed) || count(d.tool_calls_requested)) - s);
+  }
+  const out = [];
+  if (searches) out.push({ tool: 'web_search', count: searches });
+  if (calls) out.push({ tool: 'server_tools', count: calls });
+  return out;
+}
+
+/** Web citations of several answers, without duplicate URLs. */
+function citationsOf(messages) {
+  const seen = new Set();
+  const out = [];
+  for (const m of messages) {
+    for (const c of Array.isArray(m.citations) ? m.citations : []) {
+      if (!c?.url || seen.has(c.url)) continue;
+      seen.add(c.url);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
 /**
  * The message displayed for a group of stored messages: the message itself
- * for a user message or a plain answer; for a tool loop, one assistant
+ * for a user message or a plain answer (with the actions of server tools); for a tool loop, one assistant
  * message holding the texts and reasoning of every round, the actions
  * (tool messages), the generated files, summed usage / cost / duration,
  * `requests` (number of requests) and `unfinished` (no final answer:
  * stopped or failed after some rounds, or still running).
  */
 export function groupMessage(list) {
-  if (list.length === 1 && !hasToolCalls(list[0]) && list[0].role !== 'tool') return list[0];
+  if (list.length === 1 && !hasToolCalls(list[0]) && list[0].role !== 'tool') {
+    const server = serverToolActions(list);
+    return server.length ? { ...list[0], actions: server } : list[0];
+  }
   const assistants = list.filter((m) => m.role === 'assistant');
   const last = list.at(-1);
   const final = last.role === 'assistant' && !hasToolCalls(last) ? last : null;
@@ -152,7 +201,11 @@ export function groupMessage(list) {
     firstTokenMs: assistants[0]?.firstTokenMs,
     generated: assistants.flatMap((m) => (Array.isArray(m.generated) ? m.generated : [])),
     droppedFiles: sumOf(assistants.map((m) => m.droppedFiles)) ?? undefined,
-    actions: list.filter((m) => m.role === 'tool').map((m) => m.tool?.action ?? { tool: m.tool?.name ?? 'unknown' }),
+    actions: [
+      ...list.filter((m) => m.role === 'tool').map((m) => m.tool?.action ?? { tool: m.tool?.name ?? 'unknown' }),
+      ...serverToolActions(assistants),
+    ],
+    citations: citationsOf(assistants),
     requests: assistants.length,
     unfinished: !final,
   };
@@ -162,7 +215,10 @@ export function groupMessage(list) {
 }
 
 /** Key of the failure text of a tool ("Edit of {file} failed"). */
-const FAILED_KEYS = new Set(['list_files', 'read_file', 'search_files', 'get_datetime', 'write_file', 'append_file', 'edit_file', 'rename_file', 'delete_file']);
+const FAILED_KEYS = new Set([
+  'list_files', 'read_file', 'search_files', 'get_datetime', 'write_file', 'append_file', 'edit_file', 'rename_file', 'delete_file',
+  'list_conversations', 'search_conversations', 'read_conversation', 'rename_conversation',
+]);
 
 /** One line of the "Actions" list (plain text). */
 export function actionText(ctx, action) {
@@ -185,6 +241,14 @@ export function actionText(ctx, action) {
     case 'edit_file': return ctx.t(a.count === 1 ? 'actions.editOne' : 'actions.edit', { file, n: n(a.count) });
     case 'rename_file': return ctx.t('actions.rename', { file, newFile: a.newFile ?? '?' });
     case 'delete_file': return ctx.t('actions.delete', { file });
+    case 'list_conversations': return ctx.t('actions.conversations.list', { n: n(a.count), total: n(a.total) });
+    case 'search_conversations': return ctx.t(a.more ? 'actions.conversations.searchMore' : 'actions.conversations.search', { query: a.query ?? '', n: n(a.count) });
+    case 'read_conversation': return a.total
+      ? ctx.t('actions.conversations.read', { title: a.title ?? '?', from: n(a.from), to: n(a.to), total: n(a.total) })
+      : ctx.t('actions.conversations.readEmpty', { title: a.title ?? '?' });
+    case 'rename_conversation': return ctx.t('actions.conversations.rename', { title: a.title ?? '?' });
+    case 'web_search': return a.count === 1 ? ctx.t('actions.webSearchOne') : ctx.t('actions.webSearch', { n: n(a.count) });
+    case 'server_tools': return ctx.t('actions.serverTools', { n: n(a.count) });
     default: return ctx.t('actions.unknown', { tool: a.tool ?? '?' });
   }
 }
@@ -288,6 +352,8 @@ export function messageStats(ctx, message) {
   if (typeof message.durationMs === 'number') list.push(ctx.t('stats.duration', { seconds: formatSeconds(ctx, message.durationMs) }));
   if (typeof message.firstTokenMs === 'number') list.push(ctx.t('stats.firstToken', { seconds: formatSeconds(ctx, message.firstTokenMs) }));
   if (Number.isInteger(message.requests) && message.requests > 1) list.push(ctx.t('stats.requests', { n: formatNumber(ctx, message.requests) }));
+  const searches = count(message.usage?.server_tool_use_details?.web_search_requests);
+  if (searches) list.push(ctx.t('stats.webSearches', { n: formatNumber(ctx, searches) }));
   return { info, list };
 }
 
@@ -394,6 +460,45 @@ ${items}</ul>
 `;
 }
 
+/** Short form of a URL for a link without title: host and path. */
+function shortUrl(url) {
+  try {
+    const u = new URL(url);
+    const path = u.pathname === '/' ? '' : u.pathname;
+    return `${u.hostname}${path}`;
+  } catch {
+    return url;
+  }
+}
+
+/** Host name of a URL ('' when invalid). */
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Web sources of an answer (step 27): list of links after the content
+ * (same tab, like the links of the content).
+ */
+export function renderCitations(ctx, citations, index) {
+  if (!Array.isArray(citations) || !citations.length) return '';
+  const titleId = `message-${index}-sources`;
+  return html`<div class="message-sources">
+<p id="${titleId}" class="sources-title">${ctx.t('sources.title', { n: citations.length })}</p>
+<ul aria-labelledby="${titleId}">
+${citations.map((c) => {
+    const host = hostOf(c.url);
+    return html`<li><a href="${c.url}" rel="noopener noreferrer">${c.title || shortUrl(c.url)}</a>${c.title && host ? ` (${host})` : ''}</li>
+`;
+  })}</ul>
+</div>
+`;
+}
+
 /**
  * One message.
  * @param {object} ctx {t, locale, formatLocale}
@@ -424,7 +529,7 @@ ${heading}${unfinished}${role === 'assistant' && message.incomplete ? html`<p cl
 <div class="reasoning-content markdown">${raw(renderMarkdown(reasoning, { code: codeOptions(ctx, code, `message-${index + 1}-reasoning-code`) }))}</div>
 </details>
 ` : ''}${role === 'assistant' ? renderActions(ctx, message.actions, index) : ''}<div class="message-content markdown">${raw(renderMarkdown(text, { breaks: role === 'user', replies: role === 'assistant' ? repliesOptions(ctx, index) : null, code: codeOptions(ctx, code, `message-${index + 1}-code`) }))}</div>
-${renderAttachments(ctx, attachments, index, conversationId)}${role === 'assistant' ? renderGenerated(ctx, message, index, conversationId) : ''}<details class="message-details">
+${renderAttachments(ctx, attachments, index, conversationId)}${role === 'assistant' ? renderGenerated(ctx, message, index, conversationId) : ''}${role === 'assistant' ? renderCitations(ctx, message.citations, index) : ''}<details class="message-details">
 <summary>${ctx.t('message.details', { n: index + 1 })}</summary>
 <div class="message-actions"><button type="button" class="copy-button">${ctx.t('message.copy')}</button>
 ${conversationId ? html`<form class="branch-form" method="post" action="/c/${conversationId}/branch"><input type="hidden" name="index" value="${index}"><button type="submit" class="branch-button">${ctx.t('message.branch', { n: index + 1 })}</button></form>

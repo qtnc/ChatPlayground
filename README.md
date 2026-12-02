@@ -85,6 +85,21 @@ everyone.
   setting, replacing a file of the same name (the message keeps its own
   copy). The page shows a notice when the model or another tab changes
   the files.
+- Web access (OpenRouter only): in the parameters dialog, "Web" lets the
+  model search the web and read web pages with OpenRouter's server tools
+  (`openrouter:web_search`, `openrouter:web_fetch`), run by OpenRouter
+  inside the request. Each search is charged on top of the tokens, even
+  with a free model (about 0.001 to 0.015 USD depending on the search
+  engine; reading a page is free with the default `webFetchEngine`);
+  the cost is included in the answer's cost. The pages found are listed
+  as "Sources" after the answer; the searches are counted in the
+  "Actions" list and the message details.
+- Conversations access: in the parameters dialog, "Conversations" lets
+  the model list, search and read all your conversations with the app
+  (what it reads is sent to the provider) and rename the current one (a
+  rename by the model counts as yours: no generated title replaces it).
+- Date and time: given to the model as soon as one access is given
+  (OpenRouter's `openrouter:datetime`, otherwise a local tool).
 - Conversation totals: answers, tokens, cost, context usage.
 - Stop button; on stop or error, the unanswered message is put back in
   the text field, and its attached files in the list.
@@ -154,7 +169,9 @@ Keywords in a message trigger test behaviours, for example `#slow`,
 `#titleslow`, `#titleempty` (title requests, with `config.mock.json`'s
 `titleModel`), `#tool-write notes.md`, `#tool-read`, `#tool-list`,
 `#tool-edit`, `#tool-loop` (tool calls, with workspace access given in
-the parameters). Small
+the parameters), `#tool-conv-list`, `#tool-conv-rename` (conversations
+access), `#web` (web search results and sources, with web access;
+`config.mock.json` sets `serverTools: true`). Small
 sample files to attach are in `mock/fixtures/` (`sample.txt`, `.png`,
 `.pdf`, `.wav`).
 The full list is at the top of `mock/server.js`.
@@ -224,7 +241,12 @@ starting with `//` are comments, ignored (e.g. `"// note": "text"`).
 | `maxWorkspaceFileSize` | Maximum size of one workspace file, in bytes (default 10 MB). |
 | `maxToolRounds` | Maximum requests for one answer when the model calls tools (default 10); the last one asks for a text answer. |
 | `maxToolReadChars` | Characters returned by one `read_file` call (default 50,000); the model reads longer files in parts. |
-| `maxSearchResults` | Matching lines returned by one `search_files` call (default 50). |
+| `maxSearchResults` | Matching lines returned by one `search_files` call (default 50); also the matches of one `search_conversations` call and the conversations per `list_conversations` page. |
+| `serverTools` | OpenRouter server tools (web access, date): `"auto"` (default: on when `baseUrl` is on openrouter.ai), `true` or `false`. Without them no web access is offered. |
+| `webSearchEngine` | Web search engine: `null` (default: OpenRouter's choice, the model's native search or else Exa), `auto`, `native`, `exa`, `firecrawl`, `parallel`, `perplexity`. Prices differ (Parallel is the cheapest). |
+| `webSearchMaxResults` | Results per web search (default 5, at most 25). |
+| `webFetchEngine` | Engine reading web pages: `openrouter` (default, free), `auto`, `native`, `exa`, `firecrawl`, `parallel`, or `null` (OpenRouter's choice). |
+| `maxServerToolCalls` | Server tool calls allowed in one request (`max_tool_calls`, default 10, at most 30). |
 
 ## Compatibility
 
@@ -268,6 +290,9 @@ that depend on the provider:
   when streaming (OpenRouter returns audio only then); streamed PCM16
   data is stored as a WAV file. An OpenAI-style non-streamed
   `message.audio` answer is supported too.
+- **Web access** uses OpenRouter's server tools (`tools` items of type
+  `openrouter:...`, citations in `message.annotations`); it is not offered
+  with other providers.
 - **Out of scope**: native APIs that are not Chat Completions compatible
   (Anthropic Messages, Google Gemini native API) and Azure OpenAI.
 
@@ -280,7 +305,8 @@ requests per day; Groq: requests and tokens per minute and per day).
 - `npm run dev` / `npm run dev:mock`: restart the server when a file
   changes.
 - `tools/capture-fixtures.js`: captures real responses as fixtures for
-  the mock (`models` uses no chat quota; `chat` and `followup` do).
+  the mock (`models` uses no chat quota; `chat`, `followup`, `stream`
+  and `servertools` do; `servertools` also costs about 0.001 USD).
 - Plain HTML, CSS and JavaScript on the client, no build step; three
   server dependencies (`express`, `ws`, `markdown-it`).
 - User interface strings are in `locales/en.json` and `locales/fr.json`.

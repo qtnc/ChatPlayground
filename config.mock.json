@@ -5,5 +5,6 @@
   "apiKeyFile": "",
   "defaultModel": "openrouter/free",
   "dataDir": "data-mock",
-  "titleModel": "mock/title-model"
+  "titleModel": "mock/title-model",
+  "serverTools": true
 }

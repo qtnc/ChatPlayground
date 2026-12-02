@@ -85,7 +85,34 @@ export const DEFAULTS = Object.freeze({
   maxToolRounds: 10,
   maxToolReadChars: 50_000,
   maxSearchResults: 50,
+  // Server tools (step 27): tools run by OpenRouter (web search, web page
+  // fetch, date). "auto" = on when the baseUrl host is openrouter.ai;
+  // true / false force it. Without them, no web access is offered and the
+  // date comes from our get_datetime tool. Web search engine (null =
+  // OpenRouter's choice: the model's native search, else Exa) and results
+  // per search; web fetch engine ("openrouter" is free); server tool calls
+  // allowed per request (OpenRouter's max_tool_calls, at most 30).
+  serverTools: 'auto',
+  webSearchEngine: null,
+  webSearchMaxResults: 5,
+  webFetchEngine: 'openrouter',
+  maxServerToolCalls: 10,
 });
+
+export const WEB_SEARCH_ENGINES = Object.freeze(['auto', 'native', 'exa', 'firecrawl', 'parallel', 'perplexity']);
+export const WEB_FETCH_ENGINES = Object.freeze(['auto', 'native', 'exa', 'openrouter', 'firecrawl', 'parallel']);
+
+/** True when OpenRouter server tools are used (config serverTools). */
+export function serverToolsEnabled(config) {
+  const value = config?.serverTools ?? DEFAULTS.serverTools;
+  if (value === true || value === false) return value;
+  try {
+    const host = new URL(config?.baseUrl ?? DEFAULTS.baseUrl).hostname.toLowerCase();
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+  } catch {
+    return false;
+  }
+}
 
 const ASSISTANT_MESSAGE_MODES = ['raw', 'standard'];
 const MAX_TOKENS_FIELDS = ['max_tokens', 'max_completion_tokens'];
@@ -201,6 +228,17 @@ function validate(cfg) {
   checkPositiveInt(cfg, 'maxToolRounds', 100);
   checkPositiveInt(cfg, 'maxToolReadChars', 10_000_000);
   checkPositiveInt(cfg, 'maxSearchResults', 10_000);
+  if (cfg.serverTools !== 'auto' && typeof cfg.serverTools !== 'boolean') {
+    throw new ConfigError('"serverTools" must be "auto", true or false.');
+  }
+  if (cfg.webSearchEngine !== null && cfg.webSearchEngine !== '' && !WEB_SEARCH_ENGINES.includes(cfg.webSearchEngine)) {
+    throw new ConfigError(`"webSearchEngine" must be null or one of: ${WEB_SEARCH_ENGINES.join(', ')}.`);
+  }
+  checkPositiveInt(cfg, 'webSearchMaxResults', 25);
+  if (cfg.webFetchEngine !== null && cfg.webFetchEngine !== '' && !WEB_FETCH_ENGINES.includes(cfg.webFetchEngine)) {
+    throw new ConfigError(`"webFetchEngine" must be null or one of: ${WEB_FETCH_ENGINES.join(', ')}.`);
+  }
+  checkPositiveInt(cfg, 'maxServerToolCalls', 30);
   if (typeof cfg.resendGeneratedFiles !== 'boolean') throw new ConfigError('"resendGeneratedFiles" must be true or false.');
   if (!MAX_TOKENS_FIELDS.includes(cfg.maxTokensField)) {
     throw new ConfigError(`"maxTokensField" must be one of: ${MAX_TOKENS_FIELDS.join(', ')}.`);

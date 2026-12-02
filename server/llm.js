@@ -90,11 +90,13 @@ export function toUpstreamMessages(messages, systemPrompt, { assistantMessages =
  * for models that list them; null = not sent.
  * audio: {voice, format} sent with an "audio" output modality.
  * tools: function tool definitions (null = none sent); toolChoice: e.g.
- * "none" for the last round of a tool loop (null = not sent).
+ * "none" for the last round of a tool loop (null = not sent). Tools may
+ * include OpenRouter server tools (type "openrouter:..."); maxToolCalls is
+ * then sent as max_tool_calls (null = not sent).
  * stream: true sends `stream: true` (and, with streamUsage, `stream_options:
  * {include_usage: true}`); false removes them, even from extraBody.
  */
-export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {}, files = null, modalities = null, audio = null, stream = false, streamUsage = true, tools = null, toolChoice = null }) {
+export function buildRequestBody({ model, messages, systemPrompt, settings = {}, sessionId, extraBody = {}, compat = {}, files = null, modalities = null, audio = null, stream = false, streamUsage = true, tools = null, toolChoice = null, maxToolCalls = null }) {
   const { sessionIdField = 'session_id', assistantMessages = 'raw', maxTokensField = 'max_tokens', resendGeneratedFiles = true } = compat;
   const body = { ...structuredClone(extraBody), model, messages: toUpstreamMessages(messages, systemPrompt, { assistantMessages, files, resendGeneratedFiles }) };
   delete body.stream;
@@ -106,6 +108,9 @@ export function buildRequestBody({ model, messages, systemPrompt, settings = {},
   if (Array.isArray(tools) && tools.length) {
     body.tools = structuredClone(tools);
     if (toolChoice) body.tool_choice = toolChoice;
+    if (Number.isInteger(maxToolCalls) && maxToolCalls > 0 && tools.some((t) => typeof t?.type === 'string' && t.type.startsWith('openrouter:'))) {
+      body.max_tool_calls = maxToolCalls;
+    }
   }
   if (Array.isArray(modalities) && modalities.length) body.modalities = [...modalities];
   if (audio && body.modalities?.includes('audio')) body.audio = { ...audio };
@@ -199,7 +204,7 @@ export function createLlmClient({ config, getApiKey, fetchImpl = fetch, timeoutM
    * One chat completion (streamed upstream when `stream` is on).
    * @param {object} request {model, messages (stored format), systemPrompt,
    *   settings, sessionId, pricing?, files?, modalities?, audio?, tools?,
-   *   toolChoice?, extraBody?
+   *   toolChoice?, maxToolCalls?, extraBody?
    *   (replaces config.extraBody), stream? (overrides config.stream)}
    * @param {AbortSignal} [signal] aborts the request (stop button)
    * @param {object} [options]

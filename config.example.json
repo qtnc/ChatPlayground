@@ -48,5 +48,10 @@
   "maxWorkspaceFileSize": 10485760,
   "maxToolRounds": 10,
   "maxToolReadChars": 50000,
-  "maxSearchResults": 50
+  "maxSearchResults": 50,
+  "serverTools": "auto",
+  "webSearchEngine": null,
+  "webSearchMaxResults": 5,
+  "webFetchEngine": "openrouter",
+  "maxServerToolCalls": 10
 }

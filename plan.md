@@ -55,8 +55,12 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 - **Step 26 implemented** (workspace page `/files`, any file type,
   attachments saved to the workspace; 2026-12-01): tests and browser
   check (mock) done; user test (JAWS, PDF opening in Chrome) pending.
-  **Next**: step 27 (web and conversation access, date; starts with
-  one cheap real request, with the user's agreement).
+- **Step 27 implemented** (web access through OpenRouter server tools,
+  conversation tools, date; 2026-12-02): real check request done
+  (works in Chat Completions, streamed), tests and browser check (mock)
+  done; user test (JAWS, one real web search) pending.
+  **Next**: step 28 (workspace links and saving; to detail with the
+  user first).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -1059,6 +1063,49 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   the "files have changed" notice, announced once. "Files" link in the
   header. The browser pane has no PDF viewer (download offered): inline
   PDF in Chrome still to check by the user. 241 tests.
+- 2026-12-02 — Step 27 real check (user's agreement, one request,
+  0.001 USD): `tools/capture-fixtures.js servertools` with
+  `nvidia/nemotron-3.5-lightning:free`, streamed Chat Completions,
+  `openrouter:datetime` + `openrouter:web_search` (Parallel, turbo, 3
+  results) + `openrouter:web_fetch` + one function tool,
+  `max_tool_calls` 4: HTTP 200 in 10 s. The server tool calls never
+  appear in the answer (no `tool_calls`, only the model's reasoning
+  mentions them); results arrive as `delta.annotations` (one
+  `url_citation` per chunk, before the content: url, title, content
+  excerpt of 1-3 KB, `start_index`/`end_index` 0, `uncited: true`);
+  the final usage has `server_tool_use_details: {web_search_requests: 1,
+  tool_calls_requested: 2, tool_calls_executed: 2}` and `cost: 0.001`
+  (the search; the model is free). The model cited the source inline as
+  `【url】`. Fixture `mock/fixtures/servertools-stream.real.json`.
+- 2026-12-02 — Step 27 implemented. Config `serverTools` (auto = host
+  openrouter.ai), `webSearchEngine` (null = OpenRouter's choice),
+  `webSearchMaxResults`, `webFetchEngine` ("openrouter", free),
+  `maxServerToolCalls` (sent as `max_tool_calls` only with server
+  tools; `buildRequestBody({maxToolCalls})`). Settings `webAccess`,
+  `conversationsAccess` (booleans; form values "yes"/"no"); `features =
+  {serverTools}` passed to `availableParameters` / `effectiveSettings`
+  / `parseParametersForm` / `parametersSummary` / `parametersForm`.
+  `tools.js`: `normalizeAccess` / `accessOf` (accesses object;
+  a string = workspace access alone), `toolNames`,
+  `serverToolDefinitions` (`openrouter:datetime` with the server time
+  zone as soon as one access is given; web search / fetch),
+  `toolsPrompt` (workspace, conversations, web paragraphs), conversation
+  tools `list_conversations` (pages of `maxSearchResults`, current
+  marked), `search_conversations` (titles + displayed message texts,
+  one excerpt per message), `read_conversation` (display messages,
+  `maxToolReadChars`), `rename_conversation` (through `chat.rename`:
+  titleSource user, `renamed` push); runner deps `conversations`
+  {list, get, rename} and `conversationId`. `server/citations.js`:
+  url_citation annotations taken out of raw (other annotation types,
+  e.g. PDF "file", kept) into `citations: [{url, title}]`; shown as
+  "Sources (N)" after the content and generated files (same-tab links,
+  host after the title). Display: `serverToolActions()` from
+  `usage.server_tool_use_details` (also for a single answer),
+  `sumUsage` sums it, "Web searches: N" stat. Mock: `#web`,
+  `#tool-conv-*`, server tools listed in tool answers;
+  `config.mock.json` has `serverTools: true`. 255 tests. Browser check
+  (mock): parameters dialog groups, web answer with sources and
+  actions, rename by the model updates H1 / title / sidebar live.
 
 ## 0. Architecture overview
 
@@ -2249,7 +2296,7 @@ dialog ("Access" fieldset of step 25), all off by default, inherited
 like the other settings: workspace (step 25), web: no | yes,
 conversations: no | yes (renaming included). The date tool is sent as
 soon as one access is given (no use without outside access).
-- [ ] First check (one cheap real request, with the user's agreement):
+- [x] First check (one cheap real request, with the user's agreement):
       OpenRouter documents its server tools (`tools: [{type:
       "openrouter:web_search"}]`, `openrouter:web_fetch`,
       `openrouter:datetime`; executed by OpenRouter, mixed with our
@@ -2259,24 +2306,39 @@ soon as one access is given (no use without outside access).
       only. Verify they work in Chat Completions, streamed, and what the
       answer contains. If not: stop and discuss (Responses API or local
       tools).
-- [ ] Config `serverTools`: `auto` (default: on when the `baseUrl` host
+- [x] Config `serverTools`: `auto` (default: on when the `baseUrl` host
       is openrouter.ai) | `true` | `false`. Web access offered only
       with server tools (no local web search). Date:
       `openrouter:datetime` when server tools are on, otherwise our
       `get_datetime`.
-- [ ] Web: `openrouter:web_search` (`max_results` from config) and
+- [x] Web: `openrouter:web_search` (`max_results` from config) and
       `openrouter:web_fetch`; paid (about 0.001-0.015 USD per search,
       fetch free with engine `openrouter`): the help text says so.
       Citations shown after the content as a list of links "Sources";
       search / fetch counts in the message stats and the Actions list.
-- [ ] Conversations: `list_conversations {page?}` (titles, ids, dates),
+- [x] Conversations: `list_conversations {page?}` (titles, ids, dates),
       `search_conversations {query}` (matching messages, shortened),
       `read_conversation {id, offset?, limit?}` (messages in parts,
       truncated like `read_file`), `rename_conversation {title}`
       (current conversation; `titleSource` becomes `user`, so the
       automatic title never overwrites it; `renamed` push). The help
       text says that past conversations are then sent to the provider.
-- [ ] Mock keywords, both locales, README, tests.
+- [x] Mock keywords, both locales, README, tests.
+
+Notes: the fetch count is not reported apart by OpenRouter
+(`server_tool_use_details` = web searches + tool calls requested /
+executed): the Actions list shows the web searches and "other
+OpenRouter tool calls (date, reading web pages)"; the message stats
+show the web searches. Web search results arrive as annotations, not
+as tool calls (nothing for our tool loop to run).
+
+**Done when**: with the mock, web access sends the server tools (only
+with `serverTools` on and a tools model) and shows the sources, the
+searches in the Actions list and the stats; conversation access lists,
+searches, reads conversations and renames the current one (title kept
+over the automatic one); the date is offered as soon as one access is
+given; settings inherited; tests pass. User test (JAWS) and one real
+web search with the user's agreement.
 
 ### Step 28 — Workspace links and saving (to detail when we get there)
 

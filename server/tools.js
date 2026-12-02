@@ -1,21 +1,31 @@
 // Function tools offered to the model (step 25): workspace files and the
-// date. Definitions in the OpenAI function format (English descriptions),
-// execution of one tool call, and the short result sent back to the model.
-// Each call also gives an `action` stored with the tool message (our
-// metadata, never sent upstream) and rendered by views/messages.js as one
-// line of the "Actions" list.
+// date; step 27: conversations and OpenRouter server tools (web search,
+// web fetch, date). Definitions in the OpenAI function format (English
+// descriptions), execution of one tool call, and the short result sent
+// back to the model. Each call also gives an `action` stored with the tool
+// message (our metadata, never sent upstream) and rendered by
+// views/messages.js as one line of the "Actions" list.
 //
-// Access levels (conversation setting workspaceAccess): none (no tools),
-// read (list_files, read_file, search_files, get_datetime), write (all).
+// Accesses (conversation settings, see normalizeAccess): workspace none |
+// read (list_files, read_file, search_files) | write (all file tools);
+// conversations (list / search / read conversations, rename the current
+// one); web (OpenRouter's openrouter:web_search and openrouter:web_fetch,
+// run by OpenRouter: never by us). The date is offered as soon as one
+// access is given: openrouter:datetime with server tools, otherwise our
+// get_datetime.
 
 import vm from 'node:vm';
 import { WorkspaceError, DEFAULT_WORKSPACE, mayBeText } from './workspace.js';
 import { DEFAULTS } from './config.js';
+import { displayGroups, groupMessage, messageText } from './views/messages.js';
 
 export const WORKSPACE_ACCESS = Object.freeze(['none', 'read', 'write']);
 
-const READ_TOOLS = ['list_files', 'read_file', 'search_files', 'get_datetime'];
+const READ_TOOLS = ['list_files', 'read_file', 'search_files'];
 const WRITE_TOOLS = ['write_file', 'append_file', 'edit_file', 'rename_file', 'delete_file'];
+const CONVERSATION_TOOLS = ['list_conversations', 'search_conversations', 'read_conversation', 'rename_conversation'];
+/** Function tools run by us (server tools are not listed: OpenRouter runs them). */
+export const FUNCTION_TOOLS = Object.freeze([...READ_TOOLS, 'get_datetime', ...WRITE_TOOLS, ...CONVERSATION_TOOLS]);
 
 /** Longest line returned by search_files (characters around the match). */
 const SEARCH_LINE_CHARS = 200;
@@ -124,20 +134,128 @@ const DEFINITIONS = {
       additionalProperties: false,
     },
   },
+  list_conversations: {
+    description: 'List the user\'s conversations with this app, most recently active first (id, title, dates), by pages. The current conversation is marked.',
+    parameters: {
+      type: 'object',
+      properties: { page: { type: 'integer', description: 'Page number, 1-based (default 1).' } },
+      additionalProperties: false,
+    },
+  },
+  search_conversations: {
+    description: 'Search the user\'s conversations (titles and message texts, case-insensitive plain text). Returns the matching conversations and messages with a shortened excerpt; read one with read_conversation.',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'Text to look for.' } },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  read_conversation: {
+    description: 'Read the messages of a conversation (user messages and final answers, numbered from 1), in parts for long conversations.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Conversation id (from list_conversations or search_conversations).' },
+        offset: { type: 'integer', description: 'First message number to read, 1-based (default 1).' },
+        limit: { type: 'integer', description: 'Number of messages to read (default: up to the end, within the output limit).' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  rename_conversation: {
+    description: 'Rename the current conversation (the title shown in the user\'s conversation list). Use it when the user asks for it.',
+    parameters: {
+      type: 'object',
+      properties: { title: { type: 'string', description: 'New title, short (a few words).' } },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
 };
 
-/** Names of the tools offered at an access level. */
-export function toolNames(access) {
-  if (access === 'write') return [...READ_TOOLS, ...WRITE_TOOLS];
-  if (access === 'read') return [...READ_TOOLS];
-  return [];
+/**
+ * Accesses of a conversation as one object. A string is a workspace
+ * access alone (step 25 callers and tests).
+ * @param {string|object} access {workspace: none|read|write, web, conversations, serverTools}
+ */
+export function normalizeAccess(access) {
+  const a = typeof access === 'string' ? { workspace: access } : (access ?? {});
+  return {
+    workspace: WORKSPACE_ACCESS.includes(a.workspace) ? a.workspace : 'none',
+    web: a.web === true && a.serverTools === true,
+    conversations: a.conversations === true,
+    serverTools: a.serverTools === true,
+  };
 }
 
-/** Tool definitions sent upstream for an access level (null for none). */
-export function toolDefinitions(access) {
+/** Accesses from effective settings (parameters.js) and the server tools switch. */
+export function accessOf(settings, serverTools) {
+  return normalizeAccess({
+    workspace: settings?.workspaceAccess, web: settings?.webAccess === true, conversations: settings?.conversationsAccess === true, serverTools,
+  });
+}
+
+/** True when some access is given (tools are sent). */
+export function hasAccess(access) {
+  const a = normalizeAccess(access);
+  return a.workspace !== 'none' || a.web || a.conversations;
+}
+
+/** Names of the function tools (run by us) offered for the accesses. */
+export function toolNames(access) {
+  const a = normalizeAccess(access);
+  const names = [];
+  if (a.workspace !== 'none') names.push(...READ_TOOLS);
+  if (hasAccess(a) && !a.serverTools) names.push('get_datetime');
+  if (a.workspace === 'write') names.push(...WRITE_TOOLS);
+  if (a.conversations) names.push(...CONVERSATION_TOOLS);
+  return names;
+}
+
+/** Server time zone (IANA name), for openrouter:datetime. */
+const serverTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+/**
+ * OpenRouter server tools sent for the accesses (run by OpenRouter; their
+ * calls never come back to us): the date as soon as one access is given,
+ * web search and fetch with the web access.
+ * @param {object} [config] webSearchEngine, webSearchMaxResults, webFetchEngine
+ */
+export function serverToolDefinitions(access, config = {}) {
+  const a = normalizeAccess(access);
+  if (!a.serverTools || !hasAccess(a)) return [];
+  const tools = [{ type: 'openrouter:datetime', parameters: { timezone: serverTimeZone() } }];
+  if (a.web) {
+    const search = { max_results: config.webSearchMaxResults ?? DEFAULTS.webSearchMaxResults };
+    const searchEngine = config.webSearchEngine ?? DEFAULTS.webSearchEngine;
+    if (searchEngine) search.engine = searchEngine;
+    const fetch = {};
+    const fetchEngine = config.webFetchEngine === undefined ? DEFAULTS.webFetchEngine : config.webFetchEngine;
+    if (fetchEngine) fetch.engine = fetchEngine;
+    tools.push({ type: 'openrouter:web_search', parameters: search });
+    tools.push(Object.keys(fetch).length ? { type: 'openrouter:web_fetch', parameters: fetch } : { type: 'openrouter:web_fetch' });
+  }
+  return tools;
+}
+
+/** True when a tool definition is an OpenRouter server tool. */
+export const isServerTool = (tool) => typeof tool?.type === 'string' && tool.type.startsWith('openrouter:');
+
+/**
+ * Tool definitions sent upstream for the accesses (null when none): our
+ * function tools, then the server tools.
+ * @param {string|object} access
+ * @param {object} [config]
+ */
+export function toolDefinitions(access, config = {}) {
   const names = toolNames(access);
-  if (!names.length) return null;
-  return names.map((name) => ({ type: 'function', function: { name, ...structuredClone(DEFINITIONS[name]) } }));
+  const tools = [
+    ...names.map((name) => ({ type: 'function', function: { name, ...structuredClone(DEFINITIONS[name]) } })),
+    ...serverToolDefinitions(access, config),
+  ];
+  return tools.length ? tools : null;
 }
 
 /**
@@ -149,6 +267,16 @@ export function workspacePrompt(access) {
   const base = 'You have a persistent workspace of files shared between conversations (notes, memory, documents). Call list_files to see what it holds and read the relevant files before answering.';
   if (access !== 'write') return `${base} You can only read it in this conversation.`;
   return `${base} Write long documents in parts (write_file, then append_file) and prefer edit_file for changes to an existing file.`;
+}
+
+/** Paragraphs appended to the system prompt sent for the accesses ('' when none). */
+export function toolsPrompt(access) {
+  const a = normalizeAccess(access);
+  const parts = [];
+  if (a.workspace !== 'none') parts.push(workspacePrompt(a.workspace));
+  if (a.conversations) parts.push('You can look at the user\'s past conversations with this app (list_conversations, search_conversations, read_conversation) when they refer to them or when earlier work is relevant.');
+  if (a.web) parts.push('You can search the web and read web pages. Cite the pages you use.');
+  return parts.join('\n\n');
 }
 
 /** Simple glob (*, ?) as a case-insensitive regular expression for whole names. */
@@ -220,6 +348,9 @@ function intArg(args, key) {
 
 const boolArg = (args, key) => args[key] === true || args[key] === 'true';
 
+/** Text with its line breaks and runs of spaces turned into single spaces. */
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+
 /** Lines of a text, without their line breaks. */
 const splitLines = (text) => (text === '' ? [] : text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n'));
 
@@ -275,9 +406,12 @@ export function dateTimeInfo(now = new Date()) {
  * @param {object} deps
  * @param {object} deps.workspace createWorkspace() instance
  * @param {object} [deps.config] maxToolReadChars, maxSearchResults
+ * @param {object} [deps.conversations] {list({page, perPage}), get(id),
+ *   rename(id, title)} (conversation tools; rename throws ChatError-like
+ *   errors with a code)
  * @returns {{run(call, options): Promise<{content: string, action: object, error: boolean}>}}
  */
-export function createToolRunner({ workspace, config = {} }) {
+export function createToolRunner({ workspace, config = {}, conversations = null }) {
   const maxReadChars = config.maxToolReadChars ?? DEFAULTS.maxToolReadChars;
   const maxResults = config.maxSearchResults ?? DEFAULTS.maxSearchResults;
   const json = (value) => JSON.stringify(value);
@@ -413,23 +547,118 @@ export function createToolRunner({ workspace, config = {} }) {
       const r = await workspace.remove(ws, name);
       return { content: json({ ok: true, deleted: r.name }), action: { tool: 'delete_file', file: r.name } };
     },
+
+    async list_conversations(args, ws, { conversationId }) {
+      const page = intArg(args, 'page') ?? 1;
+      const list = await conversations.list({ page, perPage: maxResults });
+      if (list.total && page > list.pageCount) throw new ToolInputError('invalid_arguments', `page ${page} is after the last page (${list.pageCount}).`);
+      const result = {
+        conversations: list.items.map((c) => ({ id: c.id, title: c.title, created: c.createdAt, updated: c.updatedAt, ...(c.id === conversationId ? { current: true } : {}) })),
+        page: list.page, pageCount: list.pageCount, total: list.total,
+      };
+      if (list.page < list.pageCount) result.note = `More conversations: call again with page ${list.page + 1}.`;
+      return { content: json(result), action: { tool: 'list_conversations', page: list.page, count: list.items.length, total: list.total } };
+    },
+
+    async search_conversations(args, ws, { conversationId }) {
+      const query = stringArg(args, 'query', { allowEmpty: false });
+      const needle = query.toLowerCase();
+      const matches = [];
+      let searched = 0;
+      let more = false;
+      const all = await conversations.list({ page: 1, perPage: Number.MAX_SAFE_INTEGER });
+      outer: for (const item of all.items) {
+        const c = await conversations.get(item.id);
+        if (!c) continue; // deleted meanwhile
+        searched++;
+        const current = c.id === conversationId ? { current: true } : {};
+        if (c.title.toLowerCase().includes(needle)) {
+          if (matches.length >= maxResults) { more = true; break; }
+          matches.push({ id: c.id, title: c.title, inTitle: true, ...current });
+        }
+        const messages = c.messages ?? [];
+        const groups = displayGroups(messages);
+        for (let n = 0; n < groups.length; n++) {
+          const g = groups[n];
+          const m = groupMessage(messages.slice(g.start, g.end));
+          const text = oneLine(messageText(m));
+          const at = text.toLowerCase().indexOf(needle);
+          if (at === -1) continue;
+          if (matches.length >= maxResults) { more = true; break outer; }
+          matches.push({ id: c.id, title: c.title, message: n + 1, role: m.role === 'user' ? 'user' : 'assistant', text: shorten(text, at, query.length), ...current });
+        }
+      }
+      const result = { matches, count: matches.length, conversationsSearched: searched };
+      if (more) result.note = `Only the first ${maxResults} matches are shown: refine the query.`;
+      return { content: json(result), action: { tool: 'search_conversations', query, count: matches.length, more } };
+    },
+
+    async read_conversation(args) {
+      const id = stringArg(args, 'id', { allowEmpty: false });
+      const offset = intArg(args, 'offset') ?? 1;
+      const limit = intArg(args, 'limit');
+      const c = /^[A-Za-z0-9_-]{1,100}$/.test(id) ? await conversations.get(id) : null;
+      if (!c) throw new ToolInputError('conversation_not_found', `Conversation not found: ${id}. Call list_conversations or search_conversations to get ids.`);
+      const messages = c.messages ?? [];
+      const groups = displayGroups(messages);
+      const total = groups.length;
+      if (total && offset > total) throw new ToolInputError('invalid_arguments', `offset ${offset} is after the last message (${total} messages).`);
+      const wanted = groups.slice(offset - 1, limit ? offset - 1 + limit : undefined);
+      const out = [];
+      let chars = 0;
+      let cut = false;
+      for (const g of wanted) {
+        const m = groupMessage(messages.slice(g.start, g.end));
+        const item = { number: offset + out.length, role: m.role === 'user' ? 'user' : 'assistant', date: m.date ?? null, text: messageText(m) };
+        if (Array.isArray(m.attachments) && m.attachments.length) item.attachments = m.attachments.map((a) => a.name);
+        if (m.unfinished || m.incomplete) item.unfinished = true;
+        const size = item.text.length + 100;
+        if (chars + size > maxReadChars) {
+          if (!out.length) out.push({ ...item, text: item.text.slice(0, maxReadChars), truncated: true });
+          cut = true;
+          break;
+        }
+        out.push(item);
+        chars += size;
+      }
+      const to = total ? offset + out.length - 1 : 0;
+      const result = { id: c.id, title: c.title, totalMessages: total, fromMessage: total ? offset : 0, toMessage: to, messages: out };
+      if (cut) result.note = `Output limited to ${maxReadChars} characters. Continue with offset ${to + 1}.`;
+      else if (to < total) result.note = `More messages follow: continue with offset ${to + 1}.`;
+      return { content: json(result), action: { tool: 'read_conversation', title: c.title, from: result.fromMessage, to, total } };
+    },
+
+    async rename_conversation(args, ws, { conversationId }) {
+      const title = stringArg(args, 'title', { allowEmpty: false });
+      if (!conversationId) throw new ToolInputError('conversation_not_found', 'There is no current conversation to rename.');
+      try {
+        const { conversation } = await conversations.rename(conversationId, title);
+        return { content: json({ ok: true, title: conversation.title }), action: { tool: 'rename_conversation', title: conversation.title } };
+      } catch (err) {
+        const reason = { empty_title: 'The title must not be empty.', too_long: `The title is too long: ${config.maxTitleLength ?? DEFAULTS.maxTitleLength} characters at most.`, not_found: 'The conversation no longer exists.' }[err?.code];
+        if (reason) throw new ToolInputError(err.code === 'not_found' ? 'conversation_not_found' : err.code, reason);
+        throw err;
+      }
+    },
   };
 
   /**
    * Run one tool call. Never throws for a bad call: errors become a result
    * the model can act on (error: true).
    * @param {{id, function: {name, arguments}}} call
-   * @param {object} options {access: 'read'|'write', workspaceId}
+   * @param {object} options {access: workspace access string or accesses
+   *   object (normalizeAccess), workspaceId, conversationId (current)}
    */
-  async function run(call, { access, workspaceId = DEFAULT_WORKSPACE } = {}) {
+  async function run(call, { access, workspaceId = DEFAULT_WORKSPACE, conversationId = null } = {}) {
     const name = typeof call?.function?.name === 'string' ? call.function.name : '';
     const fail = (code, text, params = {}) => ({ content: `Error: ${text}`, action: { tool: name || 'unknown', ...params, error: code }, error: true });
-    if (!Object.hasOwn(tools, name)) return fail('unknown_tool', `unknown tool "${name}". Available tools: ${toolNames(access).join(', ')}.`);
-    if (!toolNames(access).includes(name)) return fail('not_allowed', `the tool ${name} is not available in this conversation (workspace access: ${access}).`);
+    const offered = toolNames(access).filter((n) => conversations || !CONVERSATION_TOOLS.includes(n));
+    if (!Object.hasOwn(tools, name)) return fail('unknown_tool', `unknown tool "${name}". Available tools: ${offered.join(', ')}.`);
+    if (!offered.includes(name)) return fail('not_allowed', `the tool ${name} is not available in this conversation.`);
     let args = {};
     try {
       args = parseArguments(call.function.arguments);
-      return { ...(await tools[name](args, workspaceId)), error: false };
+      return { ...(await tools[name](args, workspaceId, { conversationId })), error: false };
     } catch (err) {
       const file = typeof args?.name === 'string' ? { file: args.name.slice(0, 200) } : {};
       if (err instanceof ToolInputError) return fail(err.code, err.message, file);

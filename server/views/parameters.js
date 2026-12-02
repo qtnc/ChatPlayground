@@ -18,8 +18,8 @@ export function effortName(ctx, effort) {
  * Parameters in effect for the model, as a short text:
  * "provider defaults" or "temperature 0.7, max tokens 2,000, reasoning high".
  */
-export function parametersSummary(ctx, settings, model) {
-  const s = effectiveSettings(settings ?? {}, model);
+export function parametersSummary(ctx, settings, model, features = {}) {
+  const s = effectiveSettings(settings ?? {}, model, features);
   const parts = [];
   if (typeof s.temperature === 'number') parts.push(ctx.t('parameters.summary.temperature', { value: formatNumber(ctx, s.temperature) }));
   if (Number.isInteger(s.maxTokens)) parts.push(ctx.t('parameters.summary.maxTokens', { value: formatNumber(ctx, s.maxTokens) }));
@@ -27,6 +27,8 @@ export function parametersSummary(ctx, settings, model) {
   const text = parts.length ? parts.join(', ') : ctx.t('parameters.default');
   // Accesses given (step 25): named after the parameters.
   const access = s.workspaceAccess !== 'none' ? [ctx.t(`parameters.summary.workspace.${s.workspaceAccess}`)] : [];
+  if (s.webAccess) access.push(ctx.t('parameters.summary.web'));
+  if (s.conversationsAccess) access.push(ctx.t('parameters.summary.conversations'));
   return access.length ? ctx.t('parameters.summary.withAccess', { parameters: text, access: access.join(', ') }) : text;
 }
 
@@ -39,6 +41,7 @@ export function parametersLine(ctx, { summary, href }) {
 function errorText(ctx, field, available) {
   if (field === 'temperature') return ctx.t('parameters.error.temperature');
   if (field === 'workspaceAccess') return ctx.t('parameters.error.access');
+  if (field === 'webAccess' || field === 'conversationsAccess') return ctx.t('parameters.error.yesNo');
   if (field === 'maxTokens') return ctx.t('parameters.error.maxTokens', { max: formatNumber(ctx, available.maxOutput ?? MAX_TOKENS_LIMIT) });
   return ctx.t('parameters.error.effort');
 }
@@ -69,12 +72,32 @@ ${error ? html`<p id="${id}-error" class="field-error">${error}</p>
  * @param {string} options.returnUrl page to go back to (without JavaScript)
  * @param {object} [options.values] texts typed by the user (form shown again)
  * @param {object} [options.errors] field -> error code (parseParametersForm)
+ * @param {object} [options.features] {serverTools} (web access offered)
  * @param {boolean} [options.dialog] rendered in the dialog: Cancel button
  *   instead of a link back, no error summary (focus goes to the first
  *   invalid field)
  */
-export function parametersForm(ctx, { settings = {}, model, modelName, action, returnUrl, values = null, errors = {}, dialog = false }) {
-  const available = availableParameters(model);
+/**
+ * One access as a group of radio buttons No / Yes (step 27), with its help.
+ * @param {string} name webAccess | conversationsAccess (field name)
+ * @param {string} key locale key prefix: web | conversations
+ */
+function yesNoFieldset(ctx, { name, key, settings, values, errors, available }) {
+  const current = values && name in values ? values[name] : (settings[name] === true ? 'yes' : 'no');
+  const checked = current === 'yes' ? 'yes' : 'no';
+  const error = errors[name] ? errorText(ctx, name, available) : null;
+  const id = `param-${key}`;
+  return html`<fieldset class="field ${key}-access" aria-describedby="${error ? `${id}-error ` : ''}${id}-help">
+<legend>${ctx.t(`parameters.${key}`)}</legend>
+${error ? html`<p id="${id}-error" class="field-error">${error}</p>
+` : ''}${['no', 'yes'].map((value, i) => html`<div class="radio"><input type="radio" id="${id}-${i}" name="${name}" value="${value}"${value === checked ? html` checked` : ''}${error && i === 0 ? html` aria-invalid="true"` : ''}> <label for="${id}-${i}">${ctx.t(`parameters.${key}Access.${value}`)}</label></div>
+`)}<p id="${id}-help" class="help">${ctx.t(`parameters.${key}Help`)}</p>
+</fieldset>
+`;
+}
+
+export function parametersForm(ctx, { settings = {}, model, modelName, action, returnUrl, values = null, errors = {}, dialog = false, features = {} }) {
+  const available = availableParameters(model, features);
   const shown = (name, stored, format) => (values && name in values ? values[name] : (stored === null || stored === undefined ? '' : format(stored)));
   // Field value: every decimal kept, no digit grouping.
   const plain = (n) => new Intl.NumberFormat(numberLocale(ctx), { maximumFractionDigits: 20, useGrouping: false }).format(n);
@@ -88,9 +111,12 @@ export function parametersForm(ctx, { settings = {}, model, modelName, action, r
     if (!available.reasoning) unsupported.push(ctx.t('parameters.reasoning'));
   }
   if (!available.tools && settings.workspaceAccess && settings.workspaceAccess !== 'none') unsupported.push(ctx.t('parameters.workspace'));
+  if (!available.web && settings.webAccess === true) unsupported.push(ctx.t('parameters.web'));
+  if (!available.tools && settings.conversationsAccess === true) unsupported.push(ctx.t('parameters.conversations'));
 
-  // Access (step 25; step 27 adds web and conversations): one group of
-  // radio buttons per access, inside a fieldset "Access".
+  // Access (step 25; step 27: web, only with server tools, and
+  // conversations): one group of radio buttons per access, inside a
+  // fieldset "Access".
   let accessFieldset = '';
   if (available.tools) {
     const current = values && 'workspaceAccess' in values ? values.workspaceAccess : (settings.workspaceAccess ?? 'none');
@@ -104,7 +130,7 @@ ${error ? html`<p id="param-workspace-error" class="field-error">${error}</p>
 ` : ''}${WORKSPACE_ACCESS.map((value, i) => html`<div class="radio"><input type="radio" id="param-workspace-${i}" name="workspaceAccess" value="${value}"${value === checked ? html` checked` : ''}${error && i === 0 ? html` aria-invalid="true"` : ''}> <label for="param-workspace-${i}">${ctx.t(`parameters.workspaceAccess.${value}`)}</label></div>
 `)}<p id="param-workspace-help" class="help">${ctx.t('parameters.workspaceHelp')}</p>
 </fieldset>
-</fieldset>
+${available.web ? yesNoFieldset(ctx, { name: 'webAccess', key: 'web', settings, values, errors, available }) : ''}${yesNoFieldset(ctx, { name: 'conversationsAccess', key: 'conversations', settings, values, errors, available })}</fieldset>
 `;
   }
 
