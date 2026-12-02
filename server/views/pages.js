@@ -93,13 +93,15 @@ ${totalsBlock(req, totals)}
  *   model ([] = unknown: every kind accepted)
  * @param {Array} [options.initial] clientAttachment()s listed at load
  *   (attachments of an interrupted request)
+ * @param {string|null} [options.workspaceFile] workspace file attached by
+ *   app.js when the page loads (link "New conversation with this file")
  */
 export function attachmentsField(req, {
-  maxCount = DEFAULTS.maxAttachments, maxSize = DEFAULTS.maxAttachmentSize, maxTotalSize = DEFAULTS.maxAttachmentsTotalSize, modalities = [], initial = [],
+  maxCount = DEFAULTS.maxAttachments, maxSize = DEFAULTS.maxAttachmentSize, maxTotalSize = DEFAULTS.maxAttachmentsTotalSize, modalities = [], initial = [], workspaceFile = null,
 } = {}) {
   const sizeText = formatSize(req, maxSize);
   const totalText = formatSize(req, maxTotalSize);
-  return html`<div id="attachments" class="attachments" hidden data-max-count="${maxCount}" data-max-size="${maxSize}" data-max-size-text="${sizeText}" data-max-total-size="${maxTotalSize}" data-max-total-size-text="${totalText}" data-modalities="${modalities.join(',')}" data-initial="${JSON.stringify(initial)}">
+  return html`<div id="attachments" class="attachments" hidden data-max-count="${maxCount}" data-max-size="${maxSize}" data-max-size-text="${sizeText}" data-max-total-size="${maxTotalSize}" data-max-total-size-text="${totalText}" data-modalities="${modalities.join(',')}" data-initial="${JSON.stringify(initial)}"${workspaceFile ? html` data-workspace-file="${workspaceFile}"` : ''}>
 <label for="attachment-input">${req.t('attachments.label')}</label>
 <input type="file" id="attachment-input" multiple aria-describedby="attachment-help attachment-error">
 <p id="attachment-help" class="help">${req.t('attachments.help', { n: maxCount, size: sizeText, total: totalText })}</p>

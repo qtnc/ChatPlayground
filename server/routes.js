@@ -11,6 +11,7 @@ import { buildUrl } from './views/pagination.js';
 import { ChatError } from './chat.js';
 import { isValidId } from './storage/index.js';
 import { modelLine, modelList, modelPageBody } from './views/models.js';
+import { parseModelFilters, filterModels } from './models.js';
 import { parametersLine, parametersForm, parametersPageBody, parametersSummary } from './views/parameters.js';
 import { parseParametersForm } from './parameters.js';
 import { html } from './views/html.js';
@@ -164,9 +165,12 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const title = req.t('conversation.new');
     const settings = await newConversationSettings();
     const model = await promptLinesFor(req, null, settings);
+    // ?attach=<workspace file name>: app.js attaches a copy of the file
+    // (POST /attachments/workspace) when the page loads.
+    const workspaceFile = typeof req.query.attach === 'string' && req.query.attach ? req.query.attach : null;
     send(req, res, 200, {
       title,
-      body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model, attachments: attachmentsOptions(req, settings), maxMessageLength }),
+      body: conversationBody(req, { title, pagination: paginate(0, 1, messagesPerPage), modelLine: model, attachments: { ...attachmentsOptions(req, settings), workspaceFile }, maxMessageLength }),
       sidebar: (await sidebarFor(req, null)).html, hasPrompt: true, conversationId: null,
     });
   });
@@ -404,6 +408,30 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     }
   }
 
+  /**
+   * A workspace file attached to the next message (pending attachment,
+   * a copy: the workspace file may change later). Form field "name";
+   * JSON reply like an upload (without `workspace`: the file is there
+   * already), or {error: not_found | too_large | empty | invalid_request}.
+   */
+  router.post('/attachments/workspace', form, async (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name : '';
+    if (!workspace || !name) return res.status(400).json({ error: 'invalid_request' });
+    let file;
+    try {
+      file = await workspace.read(DEFAULT_WORKSPACE, name);
+    } catch (err) {
+      if (!(err instanceof WorkspaceError)) throw err;
+      return res.status(404).json({ error: 'not_found' });
+    }
+    if (file.size > maxAttachmentSize) return res.status(413).json({ error: 'too_large', maxSize: formatSize(req, maxAttachmentSize) });
+    if (file.size === 0) return res.status(400).json({ error: 'empty' });
+    const attachmentName = cleanFileName(file.name);
+    const { kind, type } = detectKind({ name: attachmentName, type: file.type, data: file.data });
+    const meta = await storage.saveAttachment({ name: attachmentName, type, kind, data: file.data });
+    res.status(201).json(clientAttachment(req, meta));
+  });
+
   router.delete('/attachments/:id', async (req, res) => {
     const existed = await storage.deletePendingAttachment(req.params.id);
     res.status(existed ? 200 : 404).json(existed ? { ok: true } : { error: 'not_found' });
@@ -454,9 +482,14 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       return res.type('html').send(String(modelList(req, { models: list, currentId: target.currentId, action: target.action, returnUrl })));
     }
     const title = req.t('model.title');
+    // Without JavaScript: filters and sort from the query (GET form).
+    const filters = parseModelFilters(req.query);
     send(req, res, 200, {
       title,
-      body: modelPageBody(req, { models: list, currentId: target.currentId, currentName: models.nameOf(target.currentId), action: target.action, returnUrl }),
+      body: modelPageBody(req, {
+        models: filterModels(list, filters), currentId: target.currentId, currentName: models.nameOf(target.currentId), action: target.action, returnUrl,
+        filters, pagePath: req.path, total: list.length,
+      }),
       sidebar: (await sidebarFor(req, undefined)).html,
     });
   }

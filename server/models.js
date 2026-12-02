@@ -93,16 +93,21 @@ export function normalizeModel(raw, { baseUrl } = {}) {
   };
 }
 
+/** Outputs the app can show (Chat Completions): text, generated images and audio. */
+export const CHAT_OUTPUTS = Object.freeze(['text', 'image', 'audio']);
+
 /**
- * Normalised list from a raw /models response: models with a text output
- * only, sorted by name (case-insensitive), then id.
+ * Normalised list from a raw /models response: models with at least one
+ * output the app can show (text, image, audio; e.g. Groq's
+ * "transcription" and "speech" models are left out: they do not use Chat
+ * Completions), sorted by name (case-insensitive), then id.
  */
 export function normalizeModels(response, options = {}) {
   const data = Array.isArray(response?.data) ? response.data : [];
   const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
   return data
     .map((raw) => normalizeModel(raw, options))
-    .filter((m) => m && m.outputModalities.includes('text'))
+    .filter((m) => m && m.outputModalities.some((o) => CHAT_OUTPUTS.includes(o)))
     .sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.id, b.id));
 }
 
@@ -207,4 +212,65 @@ export function createModels({ config, storage, getApiKey = () => null, fetchImp
       return (await ensure(true)).models;
     },
   };
+}
+
+// ---- Filters and sort of the model list (model dialog and page) ----
+
+/** Input capabilities a model can be filtered by. */
+export const MODEL_INPUT_FILTERS = Object.freeze(['text', 'image', 'audio', 'video', 'file']);
+/** Output capabilities and tool calls. */
+export const MODEL_OUTPUT_FILTERS = Object.freeze(['text', 'image', 'audio', 'tools']);
+/** Sort orders: name (A to Z), price lowest first, price highest first. */
+export const MODEL_SORTS = Object.freeze(['name', 'price', 'price-desc']);
+
+/**
+ * Filters of a query (?q=&in=image&in=audio&out=tools&sort=price); unknown
+ * values are ignored.
+ * @returns {{text: string, input: string[], output: string[], sort: string}}
+ */
+export function parseModelFilters(query = {}) {
+  const list = (v, allowed) => [...new Set([].concat(v ?? []).filter((x) => typeof x === 'string' && allowed.includes(x)))];
+  return {
+    text: typeof query.q === 'string' ? query.q.trim().slice(0, 200) : '',
+    input: list(query.in, MODEL_INPUT_FILTERS),
+    output: list(query.out, MODEL_OUTPUT_FILTERS),
+    sort: MODEL_SORTS.includes(query.sort) ? query.sort : 'name',
+  };
+}
+
+/**
+ * Price used to sort: input + output per million tokens; null when unknown
+ * or variable (sorted last whatever the direction).
+ */
+export function modelPrice(model) {
+  if (model.variablePricing) return null;
+  const { input, output } = model.pricing ?? {};
+  if ((input ?? null) === null && (output ?? null) === null) return null;
+  return (input ?? 0) + (output ?? 0);
+}
+
+/** True when the model has every capability asked for and its name or id contains the text. */
+export function modelMatches(model, { text = '', input = [], output = [] } = {}) {
+  const query = text.toLowerCase();
+  if (query && !`${model.name} ${model.id}`.toLowerCase().includes(query)) return false;
+  if (!input.every((m) => model.inputModalities.includes(m))) return false;
+  return output.every((m) => (m === 'tools' ? model.tools : model.outputModalities.includes(m)));
+}
+
+/** Models sorted (a new array; the list is sorted by name already). */
+export function sortModels(list, sort = 'name') {
+  if (sort !== 'price' && sort !== 'price-desc') return [...list];
+  const sign = sort === 'price' ? 1 : -1;
+  return list
+    .map((m, i) => ({ m, i, p: modelPrice(m) }))
+    .sort((a, b) => {
+      if (a.p === null || b.p === null) return (a.p === null) - (b.p === null) || a.i - b.i;
+      return sign * (a.p - b.p) || a.i - b.i;
+    })
+    .map((x) => x.m);
+}
+
+/** Filtered and sorted list. */
+export function filterModels(list, filters) {
+  return sortModels(list.filter((m) => modelMatches(m, filters)), filters.sort);
 }

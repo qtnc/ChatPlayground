@@ -45,7 +45,9 @@ export function usageText(ctx, usage) {
 /**
  * One file of the list: link "name" (opens it), its kind, size and date,
  * then a collapsed <details> "Options for «name»" with Open, Download,
- * Rename and Delete links (pages without JavaScript, dialogs with it).
+ * New conversation with this file (attached by app.js on the new
+ * conversation page), Rename and Delete links (pages without JavaScript,
+ * dialogs with it).
  */
 export function fileItem(ctx, f, { returnUrl = '/files' } = {}) {
   const date = formatDate(ctx, f.updatedAt);
@@ -57,6 +59,7 @@ export function fileItem(ctx, f, { returnUrl = '/files' } = {}) {
 <ul class="file-actions">
 <li><a href="${fileHref(f.name)}">${ctx.t('files.open')}</a></li>
 <li><a href="${fileHref(f.name, 'download')}" download="${f.name}">${ctx.t('files.download')}</a></li>
+<li><a class="file-attach-link" href="${buildUrl('/', { attach: f.name })}">${ctx.t('files.newConversation')}</a></li>
 <li><a class="file-rename-link" href="${buildUrl(fileHref(f.name, 'rename'), { return: returnUrl })}">${ctx.t('files.rename')}</a></li>
 <li><a class="file-delete-link" href="${buildUrl(fileHref(f.name, 'delete'), { return: returnUrl })}">${ctx.t('files.delete')}</a></li>
 </ul>

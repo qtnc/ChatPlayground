@@ -120,12 +120,15 @@ export function optionDialogs(ctx, { maxTitleLength = DEFAULTS.maxTitleLength } 
  * @param {object} req
  * @param {object} options
  * @param {Array} options.conversations summaries {id, title, updatedAt}
- * @param {string|null} options.currentId id of the conversation shown in main
+ * @param {string|null} [options.currentId] id of the conversation shown in
+ *   main; null = the new conversation page ("New conversation" marked
+ *   current); undefined (default) = another page (Files, parameters…:
+ *   nothing marked)
  * @param {object} [options.pagination] paginate() result of the list
  * @param {(page: number) => string} [options.hrefFor] URL showing another
  *   page of the list (same main content)
  */
-export function sidebar(req, { conversations = [], currentId = null, pagination = null, hrefFor = null, canGenerateTitle = false }) {
+export function sidebar(req, { conversations = [], currentId = undefined, pagination = null, hrefFor = null, canGenerateTitle = false }) {
   const page = pagination?.page ?? 1;
   // The list page is kept when following a link from the sidebar.
   const keep = { cpage: page > 1 ? page : null };

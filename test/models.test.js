@@ -9,7 +9,9 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { ROOT_DIR } from '../server/config.js';
-import { pricePerMillion, normalizeModel, normalizeModels, createModels, tokenPricing } from '../server/models.js';
+import {
+  pricePerMillion, normalizeModel, normalizeModels, createModels, tokenPricing, parseModelFilters, filterModels, sortModels, modelPrice,
+} from '../server/models.js';
 import { modelDetails } from '../server/views/models.js';
 import { createMockServer } from '../mock/server.js';
 import { createApp } from '../server/app.js';
@@ -55,10 +57,10 @@ test('normalizeModel: fields, defaults and invalid entries', () => {
   assert.equal(router.pricing.input, null);
 });
 
-test('normalizeModels on the mock fixture: text output only, sorted by name', () => {
+test('normalizeModels on the mock fixture: every model with a text, image or audio output, sorted by name', () => {
   const models = normalizeModels(mockFixture);
-  assert.ok(!models.some((m) => m.id === 'mock/image-only'), 'model without text output hidden');
-  assert.equal(models.length, mockFixture.data.length - 1);
+  assert.deepEqual(models.find((m) => m.id === 'mock/image-only').outputModalities, ['image'], 'model without text output listed');
+  assert.equal(models.length, mockFixture.data.length);
   const names = models.map((m) => m.name);
   assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })));
   const free = models.find((m) => m.id === 'openrouter/free');
@@ -161,7 +163,7 @@ test('createModels: fetch once, cache in storage, reuse after restart, refresh w
   assert.equal(fetchImpl.calls[0].url, 'http://upstream.test/api/v1/models');
   assert.equal(fetchImpl.calls[0].options.headers.Authorization, 'Bearer k');
   assert.equal(fetchImpl.calls[0].options.headers['X-Title'], 'T');
-  assert.equal(a.length, 8);
+  assert.equal(a.length, 9);
   assert.equal(a, b);
   assert.equal(models.nameOf('openrouter/free'), 'Free Models Router');
   assert.equal(models.nameOf('unknown/model'), 'unknown/model');
@@ -175,7 +177,7 @@ test('createModels: fetch once, cache in storage, reuse after restart, refresh w
   now += 3600 * 1000;
   const restarted = createModels({ config, storage, fetchImpl: restartFetch, now: () => now });
   assert.equal(restarted.nameOf('openrouter/free'), 'openrouter/free', 'nothing in memory before loading');
-  assert.equal((await restarted.list()).length, 8);
+  assert.equal((await restarted.list()).length, 9);
   assert.equal(restartFetch.calls.length, 0);
 
   // Stale: fetched again.
@@ -196,8 +198,8 @@ test('createModels: a failed fetch falls back to the cache, or to an empty list'
   console.warn = () => {};
   try {
     const models = createModels({ config, storage, fetchImpl: failing });
-    assert.equal((await models.list()).length, 8, 'stale cache used');
-    assert.equal((await models.list()).length, 8);
+    assert.equal((await models.list()).length, 9, 'stale cache used');
+    assert.equal((await models.list()).length, 9);
     assert.equal(failing.calls.length, 1, 'no retry on every call');
 
     const { storage: empty } = await tempStorage();
@@ -271,7 +273,10 @@ test('pages show the current model and a link to change it; the dialog shell is 
   const { body } = await request('GET', `/c/${c.id}`);
   assert.ok(body.includes(`<p class="model-line"><a id="change-model-link" href="/c/${c.id}/model?return=${encodeURIComponent(`/c/${c.id}`)}">Model: <span id="current-model-name">OpenAI: GPT-6.2 Astra Pro</span></a></p>`), 'one link naming the model');
   assert.match(body, /<dialog id="model-dialog" class="model-dialog" aria-labelledby="model-dialog-heading">\s*<h1 id="model-dialog-heading">Choose a model<\/h1>/);
-  assert.match(body, /<label for="model-filter">Filter by name<\/label>\s*<input type="search" id="model-filter" autocomplete="off">\s*<p id="model-count" role="status"><\/p>/);
+  assert.match(body, /<label for="model-filter">Filter by name<\/label>\s*<input type="search" id="model-filter" autocomplete="off">\s*<details class="model-filters" id="model-dialog-filters">\s*<summary>Filters and sort: no filter, by name<\/summary>[\s\S]*?<\/details>\s*<p id="model-count" role="status"><\/p>/);
+  assert.match(body, /<input type="checkbox" id="model-dialog-in-image" name="in" value="image"> <label for="model-dialog-in-image">Images<\/label>/);
+  assert.match(body, /<input type="checkbox" id="model-dialog-out-tools" name="out" value="tools"> <label for="model-dialog-out-tools">Tool calls<\/label>/);
+  assert.match(body, /<input type="radio" id="model-dialog-sort-name" name="sort" value="name" checked>/);
   const home = await request('GET', '/', { lang: 'fr' });
   assert.ok(home.body.includes('<a id="change-model-link" href="/model?return=%2F">Modèle : <span id="current-model-name">Free Models Router</span></a>'));
 });
@@ -285,8 +290,8 @@ test('model page (without JavaScript) and dialog fragment', async () => {
   assert.ok(page.body.includes(`<form id="model-list-form" class="model-list" method="post" action="/c/${c.id}/model">`));
   assert.ok(page.body.includes('<h2><button type="submit" name="model" value="openrouter/free" class="model-select">Free Models Router</button> <span class="model-current">(current model)</span></h2>'));
   assert.ok(page.body.includes('<h2><button type="submit" name="model" value="mistralai/pixtral-large-2502" class="model-select">Mistral: Pixtral Large 2502</button></h2>'));
-  assert.ok(!page.body.includes('mock/image-only'), 'no model without text output');
-  assert.equal((page.body.match(/class="model-item/g) ?? []).length, 8);
+  assert.ok(page.body.includes('value="mock/image-only"'), 'model without text output listed');
+  assert.equal((page.body.match(/class="model-item/g) ?? []).length, 9);
 
   const fragment = await request('GET', `/c/${c.id}/model?fragment=1&return=%2F`);
   assert.ok(fragment.body.startsWith('<form id="model-list-form"'), 'only the list');
@@ -299,6 +304,48 @@ test('model page (without JavaScript) and dialog fragment', async () => {
 
   assert.equal((await request('GET', `/c/${randomUUID()}/model`)).status, 404);
   assert.equal((await request('GET', '/model')).status, 200);
+
+  // Data for the dialog's filters and sort (app.js).
+  assert.match(fragment.body, /<div class="model-item" data-search="[^"]*" data-input="audio,file,image,text,video" data-output="text,tools" data-price="18" data-order="2">/);
+  assert.match(fragment.body, /data-input="text,image" data-output="text" data-price="8" data-order="5">/);
+});
+
+test('model filters and sort: helpers, page form without JavaScript', async () => {
+  assert.deepEqual(parseModelFilters({ q: ' Gem ', in: ['image', 'bogus', 'image'], out: 'tools', sort: 'price-desc' }), { text: 'Gem', input: ['image'], output: ['tools'], sort: 'price-desc' });
+  assert.deepEqual(parseModelFilters({ sort: 'size' }), { text: '', input: [], output: [], sort: 'name' });
+  const list = normalizeModels(mockFixture);
+  const ids = (filters) => filterModels(list, { text: '', input: [], output: [], sort: 'name', ...filters }).map((m) => m.id);
+  assert.deepEqual(ids({ input: ['audio'] }), ['google/gemini-4-neon', 'xiaomi/mimo-v2.6-flash-mopd']);
+  assert.deepEqual(ids({ input: ['audio', 'file'] }), ['google/gemini-4-neon']);
+  assert.deepEqual(ids({ output: ['image'] }), ['google/gemini-nano-banana-2.1', 'mock/image-only']);
+  assert.ok(!ids({ output: ['text'] }).includes('mock/image-only'));
+  assert.equal(ids({ output: ['text'] }).length, 8);
+  assert.ok(!ids({ output: ['tools'] }).includes('mistralai/pixtral-large-2502'));
+  assert.deepEqual(ids({ text: 'FREE' }), ['openrouter/free', 'inclusionai/ling-3.2-flash:free']);
+  const byPrice = ids({ sort: 'price' });
+  assert.deepEqual(byPrice.slice(0, 4), ['openrouter/free', 'inclusionai/ling-3.2-flash:free', 'mock/image-only', 'xiaomi/mimo-v2.6-flash-mopd'], 'free first, ties in name order');
+  assert.equal(byPrice.at(-1), 'openai/gpt-6.2-astra-pro');
+  assert.equal(ids({ sort: 'price-desc' })[0], 'openai/gpt-6.2-astra-pro');
+  const unknown = { ...list[0], id: 'x/unknown', pricing: { input: null, output: null }, variablePricing: false };
+  assert.equal(modelPrice(unknown), null);
+  assert.equal(sortModels([unknown, ...list], 'price').at(-1).id, 'x/unknown', 'unknown price last');
+  assert.equal(sortModels([unknown, ...list], 'price-desc').at(-1).id, 'x/unknown');
+
+  // Page: GET form (name, filters, sort), filtered list, count.
+  const plain = await request('GET', '/model?return=%2F');
+  assert.match(plain.body, /<form class="model-filter-form" method="get" action="\/model">/);
+  assert.match(plain.body, /<details class="model-filters" id="models-page-filters">\s*<summary>Filters and sort: no filter, by name<\/summary>/);
+  assert.match(plain.body, /<p class="model-count">9 models<\/p>/);
+  const page = await request('GET', '/model?return=%2F&in=image&out=tools&sort=price-desc');
+  assert.match(page.body, /<details class="model-filters" id="models-page-filters" open>\s*<summary>Filters and sort: 2 filters, by price, highest first<\/summary>/);
+  assert.match(page.body, /<input type="checkbox" id="models-page-in-image" name="in" value="image" checked>/);
+  assert.match(page.body, /<input type="radio" id="models-page-sort-price-desc" name="sort" value="price-desc" checked>/);
+  assert.match(page.body, /<p class="model-count">6 models<\/p>/);
+  const order = [...page.body.matchAll(/name="model" value="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order, ['openai/gpt-6.2-astra-pro', 'google/gemini-4-neon', 'google/gemini-nano-banana-2.1', 'xiaomi/mimo-v2.6-flash-mopd', 'openrouter/free', 'inclusionai/ling-3.2-flash:free']);
+  const none = await request('GET', '/model?q=zzz', { lang: 'fr' });
+  assert.match(none.body, /<p class="model-list-empty">Aucun modèle ne correspond<\/p>/);
+  assert.match(none.body, /<input type="search" id="models-page-filter" name="q" value="zzz"/);
 });
 
 test('selecting a model: stored per conversation and as last settings, subscribers notified', async () => {
@@ -319,7 +366,7 @@ test('selecting a model: stored per conversation and as last settings, subscribe
   assert.deepEqual(msg.inputModalities, ['text', 'image']);
   ws.close();
 
-  const bad = await request('POST', `/c/${c.id}/model`, { body: { model: 'mock/image-only' }, json: true });
+  const bad = await request('POST', `/c/${c.id}/model`, { body: { model: 'mock/not-listed' }, json: true });
   assert.equal(bad.status, 400);
   assert.deepEqual(bad.data, { error: 'unknown_model' });
   assert.equal((await request('POST', `/c/${randomUUID()}/model`, { body: { model: 'openrouter/free' }, json: true })).status, 404);

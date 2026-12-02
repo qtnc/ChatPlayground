@@ -214,6 +214,18 @@ accessibility checks". Run them only when the user asks.
   dialog itself (the page live region is inert behind it).
 - Modal dialogs are titled with an H1 (the page behind is inert); their
   content headings start at H2.
+- Model list filters (user request 2026-12-02): `<details>` "Filters and
+  sort: state" (check boxes input / output capabilities incl. text
+  and tool calls, AND; sort radio name / price / price-desc, unknown prices
+  last), same markup in the dialog (applied at once by app.js from the
+  items' data attributes) and in the page's GET form (server filters:
+  `parseModelFilters`, `filterModels`).
+- Models listed: at least one output the app shows (`CHAT_OUTPUTS`:
+  text, image, audio); models without text output are listed too.
+- Workspace file into a new conversation: options link `/?attach=name`,
+  app.js posts `/attachments/workspace` (pending copy) and removes the
+  parameter from the URL. `sidebar()` marks "New conversation" current
+  only when `currentId === null` (undefined = another page).
 - Generation parameters: link "Parameters: summary" under the model link
   opens a modal dialog (form fragment fetched on each opening; page
   without JavaScript). Only parameters the model's `supported_parameters`

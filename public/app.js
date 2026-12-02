@@ -467,6 +467,50 @@
     updateTitle();
     box.hidden = false;
 
+    // Link "New conversation with this file" of the Files page
+    // (/?attach=name): a copy of the workspace file is attached at once.
+    // The parameter is removed from the URL so that a reload does not
+    // attach it again.
+    const workspaceFile = box.dataset.workspaceFile;
+    if (workspaceFile) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('attach');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      attachFromWorkspace(workspaceFile);
+    }
+
+    async function attachFromWorkspace(name) {
+      uploads++;
+      let data = {};
+      let ok = false;
+      try {
+        const response = await fetch('/attachments/workspace', {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ name }),
+        });
+        data = await response.json().catch(() => ({}));
+        ok = response.ok && Boolean(data.id);
+      } catch {
+        ok = false;
+      } finally {
+        uploads--;
+      }
+      if (ok) {
+        add(data);
+        const parts = [t('attachmentAdded', { name: data.name })];
+        if (!accepted(data)) parts.push(t('attachmentsUnsupported', { names: refused().map((a) => a.name).join(', ') }));
+        announce(parts.join(' '));
+        return;
+      }
+      const text = data.error === 'too_large' ? t('attachmentTooLarge', { name, size: maxSizeText })
+        : data.error === 'empty' ? t('attachmentEmpty', { name })
+          : data.error === 'not_found' ? t('attachmentWorkspaceMissing', { name })
+            : t('attachmentFailed', { name });
+      setError(text);
+      announce(text);
+    }
+
     return {
       ids: () => [...items.keys()],
       maxTotalSizeText,
@@ -1639,11 +1683,51 @@
       return t('modelCountOther', { n });
     }
 
+    // Filters and sort (check boxes in, out; radio buttons sort), applied
+    // at once; the <details> summary names the current state.
+    const filtersBox = dialog.querySelector('.model-filters');
+    const checkedValues = (name) => [...dialog.querySelectorAll(`.model-filters input[name="${name}"]:checked`)].map((i) => i.value);
+    const currentSort = () => dialog.querySelector('.model-filters input[name="sort"]:checked')?.value ?? 'name';
+    const listOf = (text) => (text ? text.split(',') : []);
+
+    function updateFiltersSummary() {
+      const summary = filtersBox?.querySelector('summary');
+      if (!summary) return;
+      const n = checkedValues('in').length + checkedValues('out').length;
+      const sort = t({ price: 'modelSortPrice', 'price-desc': 'modelSortPriceDesc' }[currentSort()] ?? 'modelSortName');
+      const key = n === 0 ? 'modelFiltersNone' : n === 1 ? 'modelFiltersOne' : 'modelFiltersOther';
+      summary.textContent = t('modelFilters', { state: t(key, { n, sort }) });
+    }
+
+    /** Models in the chosen order (unknown prices last); the name order is data-order. */
+    function applySort() {
+      const form = listEl.querySelector('.model-list');
+      if (!form) return;
+      const sort = currentSort();
+      const items = [...form.querySelectorAll(':scope > .model-item')];
+      const order = (el) => Number(el.dataset.order) || 0;
+      const price = (el) => (el.dataset.price === '' || el.dataset.price === undefined ? null : Number(el.dataset.price));
+      const sign = sort === 'price-desc' ? -1 : 1;
+      items.sort((a, b) => {
+        if (sort === 'name') return order(a) - order(b);
+        const pa = price(a);
+        const pb = price(b);
+        if (pa === null || pb === null) return (pa === null) - (pb === null) || order(a) - order(b);
+        return sign * (pa - pb) || order(a) - order(b);
+      });
+      form.append(...items);
+    }
+
     function applyFilter(announceLater) {
       const query = filter.value.trim().toLowerCase();
+      const input = checkedValues('in');
+      const output = checkedValues('out');
       let visible = 0;
       for (const item of listEl.querySelectorAll('.model-item')) {
-        const match = !query || (item.dataset.search ?? '').includes(query);
+        const inputs = listOf(item.dataset.input);
+        const outputs = listOf(item.dataset.output);
+        const match = (!query || (item.dataset.search ?? '').includes(query))
+          && input.every((m) => inputs.includes(m)) && output.every((m) => outputs.includes(m));
         item.hidden = !match;
         if (match) visible++;
       }
@@ -1678,6 +1762,7 @@
         const markup = await response.text();
         if (id !== loadId) return;
         listEl.innerHTML = markup;
+        applySort();
         applyFilter(false);
       } catch {
         if (id === loadId) count.textContent = t('modelListFailed');
@@ -1685,6 +1770,11 @@
     }
 
     filter.addEventListener('input', () => applyFilter(true));
+    filtersBox?.addEventListener('change', (event) => {
+      if (event.target?.name === 'sort') applySort();
+      updateFiltersSummary();
+      applyFilter(false);
+    });
     // Enter in the filter must not submit anything.
     filter.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
     dialog.querySelector('.dialog-cancel')?.addEventListener('click', close);

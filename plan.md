@@ -59,6 +59,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   conversation tools, date; 2026-12-02): real check request done
   (works in Chat Completions, streamed), tests and browser check (mock)
   done; user test (JAWS, one real web search) pending.
+- **Requests between steps 27 and 28 done** (2026-12-02): aria-current
+  fix on the Files page, "New conversation with this file", model list
+  filters and sort.
   **Next**: step 28 (workspace links and saving; to detail with the
   user first).
 - Step 17 done: provider compatibility options (Groq tested), README,
@@ -1106,6 +1109,34 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   `config.mock.json` has `serverTools: true`. 255 tests. Browser check
   (mock): parameters dialog groups, web answer with sources and
   actions, rename by the model updates H1 / title / sidebar live.
+- 2026-12-02 — User requests before step 28 (done): (1) bug: on pages
+  that are not a conversation (Files, parameters, 404…) "New
+  conversation" in the sidebar also had `aria-current="page"`:
+  `sidebar()`'s `currentId` defaulted to null (= new conversation
+  page); now undefined = nothing marked. (2) "New conversation with this
+  file" in each file's options menu on `/files`: link `/?attach=<name>`;
+  the page renders `data-workspace-file`, app.js posts `POST
+  /attachments/workspace` (form field `name`; a pending copy, same JSON
+  as an upload; errors not_found / too_large (`maxAttachmentSize`) /
+  empty), adds it to the attachment list, announces it, and removes
+  `attach` from the URL (no second copy on reload). Step 28's "attach a
+  workspace file to a message" can reuse this route. (3) Model list:
+  `<details class="model-filters">` "Filters and sort: <state>" with
+  check boxes (input text / image / audio / video / file; output image /
+  audio / tool calls; a model must have all) and sort radio buttons
+  (name, price lowest / highest first; price = input + output per
+  million, unknown or variable last). Dialog: applied at once by app.js
+  from `data-input` / `data-output` / `data-price` / `data-order`, count
+  announced by the dialog status; page without JavaScript: GET form
+  (`q`, `in`, `out`, `sort`, Apply / Clear) filtered by the server
+  (`parseModelFilters` / `filterModels` in models.js). 257 tests.
+  Browser check (mock) done.
+- 2026-12-02 — User request: models without text output are no longer
+  hidden (images and audio are displayed since step 21): the list keeps
+  models with at least one output in `CHAT_OUTPUTS` (text, image,
+  audio); Groq's "transcription" (Whisper) and "speech" (Orpheus) models
+  stay out (not Chat Completions). "Text" added to the "Produces"
+  filters. The mock's `mock/image-only` model is now listed. 257 tests.
 
 ## 0. Architecture overview
 
@@ -1446,6 +1477,8 @@ after each action and a live-region confirmation.
       per million tokens (input / output / cache read / cache write),
       context length, max completion tokens, supported parameters.
 - [x] Hide models without text output; sort alphabetically by name.
+      (Changed 2026-12-02: models with a text, image or audio output are
+      listed, see Progress log.)
 - [x] `<dialog>` (modal): text filter on the name (result count announced),
       one heading per model containing a button to select it, details below.
 - [x] Current model shown near the prompt with a "Change model" link.
@@ -2398,7 +2431,15 @@ usual rules (no hack for one screen reader that degrades another).
    on fields with errors.
 
 ### Later / optional (not scheduled)
-- Model sorting by price, filtering by modality.
+- (Done 2026-12-02: model sorting by price, filtering by modality.)
+- Transcription and speech synthesis models (not handled for now; user
+  note 2026-12-02): e.g. Groq's Whisper (output "transcription") and
+  Orpheus (output "speech"), OpenAI's whisper / tts models. They do not
+  use Chat Completions but `/audio/transcriptions` (audio file in, text
+  out) and `/audio/speech` (text in, audio file out), so they are left
+  out of the model list (`CHAT_OUTPUTS` in models.js). Possible later:
+  a separate page or tool (transcribe an attached / workspace audio
+  file, read an answer aloud), with its own model choice.
 - Authentication / multi-user (default server key, optional per-user key).
 - Export a conversation (Markdown / JSON).
 - Other tools / function calling experiments (after step 25).

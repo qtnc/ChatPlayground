@@ -105,11 +105,33 @@ test('upload on the files page: created, replaced, limits, cleaned names, push',
   await chat.workspace.remove(WS, 'hidden');
 });
 
+test('a workspace file attached to the next message: a pending copy', async () => {
+  await chat.workspace.write(WS, 'report.md', '# Report');
+  const res = await post(`${base}/attachments/workspace`, { name: 'REPORT.md' });
+  assert.equal(res.status, 201);
+  const a = await res.json();
+  assert.equal(a.name, 'report.md');
+  assert.equal(a.kind, 'text');
+  assert.equal(a.size, 8);
+  assert.ok(!('workspace' in a));
+  // The copy is a pending attachment: sent with a message like an upload.
+  await chat.workspace.write(WS, 'report.md', '# Changed later');
+  const { conversation } = await chat.send({ conversationId: null, text: 'Summarise', attachments: [a.id] });
+  assert.equal(conversation.messages[0].attachments[0].name, 'report.md');
+
+  assert.equal((await post(`${base}/attachments/workspace`, { name: 'missing.md' })).status, 404);
+  assert.equal((await post(`${base}/attachments/workspace`, {})).status, 400);
+  await chat.workspace.write(WS, 'empty.txt', '');
+  assert.deepEqual(await (await post(`${base}/attachments/workspace`, { name: 'empty.txt' })).json(), { error: 'empty' });
+  for (const name of await names()) await chat.workspace.remove(WS, name);
+});
+
 test('files page: list, usage, options, dialogs, header link, pagination', async () => {
   const empty = await (await fetch(`${base}/files`, { headers })).text();
   assert.match(empty, /<h1 id="files-title">Files<\/h1>/);
   assert.match(empty, /No files yet\./);
   assert.match(empty, /<a class="files-link" href="\/files" aria-current="page">Files<\/a>/);
+  assert.equal((empty.match(/aria-current="page"/g) ?? []).length, 1, 'only the Files link is current (not "New conversation")');
   assert.match(empty, /<main id="main" tabindex="-1" data-files-page>/);
   assert.match(empty, /id="file-rename-dialog"/);
   assert.match(empty, /<div id="files-upload" class="files-upload" hidden/);
@@ -124,8 +146,13 @@ test('files page: list, usage, options, dialogs, header link, pagination', async
   assert.match(page, /href="\/files\/notes%20%26%20ideas.md\/rename\?return=%2Ffiles">Rename</);
   const fr = await (await fetch(`${base}/files`, { headers: { 'Accept-Language': 'fr' } })).text();
   assert.match(fr, /<h1 id="files-title">Fichiers<\/h1>/);
+  assert.match(page, /<li><a class="file-attach-link" href="\/\?attach=notes\+%26\+ideas.md">New conversation with this file<\/a><\/li>/);
   const home = await (await fetch(`${base}/`, { headers })).text();
   assert.match(home, /<a class="files-link" href="\/files">Files<\/a>/);
+  assert.match(home, /<a class="new-conversation" href="\/" aria-current="page">/);
+  assert.ok(!home.includes('data-workspace-file'));
+  const attach = await (await fetch(`${base}/?attach=${encodeURIComponent('notes & ideas.md')}`, { headers })).text();
+  assert.match(attach, /<div id="attachments" [^>]*data-workspace-file="notes &amp; ideas.md">/);
 
   for (let i = 0; i < 51; i++) await chat.workspace.write(WS, `f${String(i).padStart(2, '0')}.txt`, 'x');
   const p2 = await (await fetch(`${base}/files?page=2`, { headers })).text();

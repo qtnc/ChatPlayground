@@ -21,8 +21,12 @@ everyone.
 - Real server-rendered pages with stable URLs (`/c/<id>?page=N`); a
   WebSocket is only used for the live work on the current page.
   Requests survive page changes and reconnections.
-- Model choice in a dialog with a filter, the model's capabilities,
-  prices and context length (from the provider's `/models` list).
+- Model choice in a dialog with a filter by name, filters by capability
+  (input: text, images, audio, video, files; output: text, images,
+  audio, tool calls) and a sort by name or price (input + output price), the model's
+  capabilities, prices and context length (from the provider's
+  `/models` list). Without JavaScript the model page has the same
+  filters in a form.
 - Generation parameters: temperature, maximum output tokens, reasoning
   effort (only those the model supports).
 - System prompts: create, edit, choose; each conversation keeps a copy of
@@ -78,8 +82,9 @@ everyone.
 - Files page (link "Files" in the header): the workspace files with
   their size and date; open (shown by the browser: text as plain text,
   so Markdown and HTML show their source; images, audio, video, PDF),
-  download, rename, delete (with and without JavaScript), upload
-  (JavaScript only). There is no editor: download a file, change it,
+  download, start a new conversation with the file attached (JavaScript
+  only, like sending), rename, delete (with and without JavaScript),
+  upload (JavaScript only). There is no editor: download a file, change it,
   upload it again under the same name to replace it. Every file attached
   to a message is also saved to the workspace, whatever the access
   setting, replacing a file of the same name (the message keeps its own
@@ -293,6 +298,9 @@ that depend on the provider:
 - **Web access** uses OpenRouter's server tools (`tools` items of type
   `openrouter:...`, citations in `message.annotations`); it is not offered
   with other providers.
+- **Transcription and speech synthesis models** (e.g. Whisper,
+  text-to-speech models) use other endpoints than Chat Completions and
+  are not handled for now: they are not listed.
 - **Out of scope**: native APIs that are not Chat Completions compatible
   (Anthropic Messages, Google Gemini native API) and Azure OpenAI.
 

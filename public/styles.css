@@ -373,3 +373,9 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 .message-sources ul { margin: 0.25rem 0; padding-left: 1.25rem; }
 .message-sources li { margin: 0.25rem 0; }
 .message-sources a { overflow-wrap: anywhere; }
+
+/* Filters and sort of the model list (dialog and page). */
+.model-filters { margin: 0.5rem 0; padding: 0.25rem 0.5rem; background: var(--panel); border-radius: 4px; }
+.model-filters summary { cursor: pointer; }
+.model-filters fieldset { margin: 0.5rem 0; }
+.model-filters .checkbox, .model-filters .radio { margin: 0.15rem 0; }
