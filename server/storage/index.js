@@ -50,7 +50,8 @@
 //
 //   Misc
 //   getLastSettings() / saveLastSettings(settings)   settings for new conversations
-//   getModelsCache() / saveModelsCache(data)          raw /models response + fetch date
+//   getModelsCache(provider) / saveModelsCache(provider, data)
+//                                     raw /models response of a provider + fetch date
 //
 // Errors: StorageError for invalid input or unreadable data.
 

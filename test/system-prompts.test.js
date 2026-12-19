@@ -22,7 +22,7 @@ import { JobManager } from '../server/jobs.js';
 import { createLlmClient } from '../server/llm.js';
 import { createChat } from '../server/chat.js';
 import { createModels } from '../server/models.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const i18n = createI18n();
 const ctxFor = (locale) => ({ locale, formatLocale: locale, t: (key, params) => i18n.t(locale, key, params) });
@@ -122,12 +122,12 @@ before(async () => {
   mock = createMockServer({ delay: 5, verbose: true, log: (line) => logged.push(line) });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto', modelsRefreshHours: 24,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 5000 });
   const models = createModels({ config, storage });

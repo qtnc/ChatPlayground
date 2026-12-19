@@ -23,6 +23,7 @@ import { unsupportedKinds, attachmentIds, clientAttachment } from './attachments
 import { isValidId } from './storage/index.js';
 import { extractGenerated } from './generated.js';
 import { DEFAULTS, serverToolsEnabled } from './config.js';
+import { findProvider, modelRef } from './providers.js';
 import { createTitler, addTitleUsage, AUTO_TITLE_MAX_LENGTH } from './titles.js';
 import { createWorkspace, DEFAULT_WORKSPACE } from './workspace.js';
 import { createToolRunner, toolDefinitions, toolsPrompt, accessOf, notRunResult } from './tools.js';
@@ -64,7 +65,8 @@ export class ChatError extends Error {
    * code: invalid_request | not_found | busy | too_long | empty_title |
    * unknown_prompt | too_many_attachments | attachments_too_large |
    * attachment_not_found | unsupported_attachment | title_disabled |
-   * no_message (nothing to make a title from) | title_failed
+   * provider_unavailable (provider of the model renamed, removed or without
+   * its key) | no_message (nothing to make a title from) | title_failed
    */
   constructor(code, message = code) {
     super(message);
@@ -119,7 +121,12 @@ async function releaseOf(storage, conversationId, message) {
 const storedAttachment = ({ id, name, type, size, kind }) => ({ id, name, type, size, kind });
 
 export function defaultSettings(config) {
-  return { model: config.defaultModel, temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false };
+  return { ...modelRef(config, null), temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false };
+}
+
+/** Stored settings completed with the defaults (provider and model go together). */
+export function withDefaultSettings(config, stored) {
+  return { ...defaultSettings(config), ...stored, ...modelRef(config, stored) };
 }
 
 /**
@@ -129,7 +136,7 @@ export function defaultSettings(config) {
  * @param {import('./jobs.js').JobManager} deps.jobs
  * @param {{complete: Function}} deps.llm
  * @param {(conversationId: string, build: (ctx) => object) => void} deps.notify
- * @param {{peek(id): object|null}} [deps.models] models in memory: parameters
+ * @param {{peek(ref): object|null}} [deps.models] models in memory: parameters
  *   the model does not accept are not sent
  * @param {(message: object) => void} [deps.notifyAll] message for every
  *   socket (workspace changes)
@@ -159,8 +166,6 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
   const workspace = givenWorkspace ?? createWorkspace({
     storage, config, onChange: (change) => notifyAll({ type: 'workspace', ...change }),
   });
-  // OpenRouter server tools (step 27): web access, date.
-  const serverTools = serverToolsEnabled(config);
   const toolRunner = createToolRunner({
     workspace,
     config,
@@ -277,16 +282,19 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
           title: '', // set below (may come from the file names)
           createdAt: now,
           updatedAt: now,
-          settings: { ...defaultSettings(config), ...last },
+          settings: withDefaultSettings(config, last),
           systemPrompt: systemPromptId ? snapshotOf(await storage.getSystemPrompt(systemPromptId)) : null,
           messages: [],
         };
-        if (!conversation.settings.model) conversation.settings.model = config.defaultModel;
       } else {
         conversation = await storage.getConversation(id);
         if (!conversation) throw new ChatError('not_found');
         if (jobs.isPending(id)) throw new ChatError('busy');
       }
+      const ref = modelRef(config, conversation.settings);
+      const provider = findProvider(config, ref.provider);
+      if (!provider) throw new ChatError('provider_unavailable');
+      const model = models?.peek(ref) ?? null;
 
       // Attachments: uploaded (pending), readable by the model (when its
       // input modalities are known), then moved to the conversation.
@@ -299,7 +307,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
       if (metas.reduce((sum, m) => sum + (m.size ?? 0), 0) > maxAttachmentsTotalSize) {
         throw new ChatError('attachments_too_large');
       }
-      if (unsupportedKinds(metas, models?.peek(conversation.settings.model)?.inputModalities).length) {
+      if (unsupportedKinds(metas, model?.inputModalities).length) {
         throw new ChatError('unsupported_attachment');
       }
       if (metas.length) {
@@ -322,7 +330,8 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
       const index = conversation.messages.length - 1;
       const displayIndex = displayCount(conversation.messages) - 1;
 
-      const model = models?.peek(conversation.settings.model) ?? null;
+      // OpenRouter server tools (step 27): web access, date.
+      const serverTools = serverToolsEnabled(provider);
       const settings = effectiveSettings(conversation.settings, model, { serverTools });
       // Tools: only with an access and a model supporting them; the system
       // prompt sent then says what the accesses give (workspace,
@@ -332,7 +341,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
       const baseSystem = conversation.systemPrompt?.content ?? null;
       const systemPrompt = tools ? [baseSystem, toolsPrompt(access)].filter((s) => typeof s === 'string' && s.trim()).join('\n\n') : baseSystem;
       const request = {
-        model: conversation.settings.model,
+        ...ref,
         messages: conversation.messages,
         systemPrompt,
         settings,
@@ -403,6 +412,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
       raw,
       model: r.model,
       provider: r.provider,
+      providerName: r.providerName,
       systemPromptName,
       usage: r.usage,
       cost: r.cost,
@@ -819,14 +829,14 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
     if (conversationId !== null && typeof conversationId !== 'string') throw new ChatError('invalid_request');
     if (!patch || typeof patch !== 'object') throw new ChatError('invalid_request');
     if (conversationId === null) {
-      const settings = { ...defaultSettings(config), ...((await storage.getLastSettings()) ?? {}), ...patch };
+      const settings = { ...withDefaultSettings(config, await storage.getLastSettings()), ...patch };
       await storage.saveLastSettings(settings);
       return settings;
     }
     return withLock(conversationId, async () => {
       const conversation = await storage.getConversation(conversationId);
       if (!conversation) throw new ChatError('not_found');
-      conversation.settings = { ...defaultSettings(config), ...(conversation.settings ?? {}), ...patch };
+      conversation.settings = { ...withDefaultSettings(config, conversation.settings), ...patch };
       await storage.saveConversation(conversation);
       await storage.saveLastSettings(lastSettingsOf(conversation));
       const settings = conversation.settings;
@@ -854,7 +864,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
     const prompt = promptId === null ? null : await storage.getSystemPrompt(promptId);
     if (promptId !== null && !prompt) throw new ChatError('unknown_prompt');
     if (conversationId === null) {
-      const settings = { ...defaultSettings(config), ...((await storage.getLastSettings()) ?? {}), systemPromptId: promptId };
+      const settings = { ...withDefaultSettings(config, await storage.getLastSettings()), systemPromptId: promptId };
       await storage.saveLastSettings(settings);
       return snapshotOf(prompt);
     }
@@ -892,9 +902,7 @@ export function createChat({ config, storage, jobs, llm, notify, models = null, 
 
   /** Settings shown on the new conversation page (what send() will use). */
   async function newConversationSettings() {
-    const settings = { ...defaultSettings(config), ...((await storage.getLastSettings()) ?? {}) };
-    if (!settings.model) settings.model = config.defaultModel;
-    return settings;
+    return withDefaultSettings(config, await storage.getLastSettings());
   }
 
   /** Stop every job and wait until stop handling (message removal) is done. */

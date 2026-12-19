@@ -12,7 +12,7 @@ import { createLlmClient } from '../server/llm.js';
 import { createChat } from '../server/chat.js';
 import { DEFAULT_WORKSPACE as WS } from '../server/workspace.js';
 import { encodeFileName } from '../server/routes.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 let server;
 let wsApi;
@@ -22,11 +22,11 @@ const MAX_FILE = 3000;
 
 before(async () => {
   const { storage } = await tempStorage();
-  const config = {
+  const config = testConfig({
     baseUrl: 'http://127.0.0.1:9/v1/', defaultModel: 'mock/model', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 5, messagesPerPage: 20, conversationsPerPage: 25, titleWords: 3,
     maxAttachmentSize: 5000, maxWorkspaceFileSize: MAX_FILE, maxWorkspaceFiles: 60,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 1000 });
   chat = createChat({ config, storage, jobs, llm, notify: (...args) => wsApi?.publish(...args), notifyAll: (m) => wsApi?.broadcast(m) });

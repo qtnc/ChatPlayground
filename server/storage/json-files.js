@@ -15,7 +15,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { paginate } from '../pagination.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -452,11 +452,18 @@ export class JsonFileStorage {
     await this.writeJson(path.join(this.dataDir, 'last-settings.json'), settings);
   }
 
-  async getModelsCache() {
-    return (await readJson(path.join(this.dataDir, 'models-cache.json'))) ?? null;
+  /** One file per provider: readable part of the name + hash (unique). */
+  modelsCacheFile(provider) {
+    const slug = String(provider).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+    const hash = createHash('sha256').update(String(provider)).digest('hex').slice(0, 8);
+    return path.join(this.dataDir, `models-cache-${slug}-${hash}.json`);
   }
 
-  async saveModelsCache(data) {
-    await this.writeJson(path.join(this.dataDir, 'models-cache.json'), data);
+  async getModelsCache(provider) {
+    return (await readJson(this.modelsCacheFile(provider))) ?? null;
+  }
+
+  async saveModelsCache(provider, data) {
+    await this.writeJson(this.modelsCacheFile(provider), data);
   }
 }

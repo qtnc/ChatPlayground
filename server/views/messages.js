@@ -194,6 +194,7 @@ export function groupMessage(list) {
     raw,
     model: main.model,
     provider: main.provider,
+    providerName: main.providerName,
     systemPromptName: main.systemPromptName,
     usage: sumUsage(assistants),
     cost: sumOf(assistants.map((m) => (typeof m.cost === 'number' ? m.cost : m.usage?.cost))),
@@ -332,7 +333,13 @@ export function messageStats(ctx, message) {
   const list = [];
   if (message.role === 'user') return { info, list };
   if (message.model) {
-    info.push(message.provider
+    // Our provider (config), then the upstream one a router used.
+    const { model, provider, providerName } = message;
+    if (providerName) {
+      info.push(provider && provider !== providerName
+        ? ctx.t('stats.modelVia', { model, provider: providerName, upstream: provider })
+        : ctx.t('stats.modelProvider', { model, provider: providerName }));
+    } else info.push(message.provider
       ? ctx.t('stats.modelProvider', { model: message.model, provider: message.provider })
       : ctx.t('stats.model', { model: message.model }));
   }

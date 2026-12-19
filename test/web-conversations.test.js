@@ -21,7 +21,7 @@ import { groupMessage, renderMessage, messageStats, actionText, serverToolAction
 import { availableParameters, effectiveSettings, parseParametersForm } from '../server/parameters.js';
 import { parametersForm, parametersSummary } from '../server/views/parameters.js';
 import { createI18n } from '../server/i18n.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -37,17 +37,19 @@ test('serverToolsEnabled: auto = OpenRouter host only; true / false force it', (
   assert.equal(serverToolsEnabled({ baseUrl: 'http://127.0.0.1:3001/v1/' }), false);
   assert.equal(serverToolsEnabled({ baseUrl: 'http://127.0.0.1:3001/v1/', serverTools: true }), true);
   assert.equal(serverToolsEnabled({ baseUrl: 'https://openrouter.ai/api/v1/', serverTools: false }), false);
-  assert.equal(serverToolsEnabled({}), true, 'default baseUrl is OpenRouter');
+  assert.equal(serverToolsEnabled(null), false, 'provider not available');
 });
 
 test('config: server tool options validated', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatpg-cfg-'));
-  const load = (extra) => {
-    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ apiKeyFile: '', ...extra }));
+  const load = ({ serverTools = 'auto', ...extra }) => {
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+      providers: [{ name: 'P', baseUrl: 'http://x.test/v1/', serverTools }], defaultModel: { provider: 'P', model: 'm' }, ...extra,
+    }));
     return loadConfig({ rootDir: dir }).config;
   };
   const c = load({});
-  assert.equal(c.serverTools, 'auto');
+  assert.equal(c.providers[0].serverTools, 'auto');
   assert.equal(c.webSearchEngine, null);
   assert.equal(c.webSearchMaxResults, 5);
   assert.equal(c.webFetchEngine, 'openrouter');
@@ -343,17 +345,17 @@ let mock;
 const mockLog = [];
 const servers = [];
 const modelOf = (id) => ({ id, name: id, tools: true, supportedParameters: ['tools', 'temperature', 'max_tokens'] });
-const models = { peek: modelOf, get: async (id) => modelOf(id), list: async () => [modelOf('openrouter/free')], nameOf: (id) => id };
+const models = { peek: ({ model }) => modelOf(model), get: async ({ model }) => modelOf(model), load: async () => ({ models: [modelOf('openrouter/free')], unavailable: [] }), labelOf: ({ model }) => model };
 
 async function startApp(extra = {}) {
   const { storage } = await tempStorage();
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto', stream: true, titleModel: null, serverTools: true,
     ...extra,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 5000 });
   const events = [];

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createMockServer } from '../mock/server.js';
 import { createLlmClient, buildRequestBody, toUpstreamMessages, normalizeUsage, computeCost, LlmError } from '../server/llm.js';
 import { JobManager, JobBusyError } from '../server/jobs.js';
+import { testConfig } from './helpers.js';
 
 let server;
 let config;
@@ -11,12 +12,12 @@ const logged = [];
 before(async () => {
   server = createMockServer({ delay: 5, slow: 2000, verbose: true, log: (line) => logged.push(line) });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  config = {
+  config = testConfig({
     baseUrl: `http://127.0.0.1:${server.address().port}/v1/`,
     extraBody: { provider: { sort: 'price' }, temperature: 0.1 },
     extraHeaders: { 'X-Title': 'Test' },
     requestTimeoutSeconds: 300,
-  };
+  });
 });
 
 after(() => server.close());
@@ -100,7 +101,7 @@ test('client sends the compatibility options of the config', async () => {
     sent = JSON.parse(init.body);
     return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }), { status: 200 });
   };
-  const config = { baseUrl: 'http://x/v1/', extraBody: {}, extraHeaders: {}, requestTimeoutSeconds: 5, sessionIdField: null, assistantMessages: 'standard', maxTokensField: 'max_completion_tokens' };
+  const config = testConfig({ baseUrl: 'http://x/v1/', extraBody: {}, extraHeaders: {}, requestTimeoutSeconds: 5, sessionIdField: null, assistantMessages: 'standard', maxTokensField: 'max_completion_tokens' });
   const client = createLlmClient({ config, getApiKey: () => null, fetchImpl });
   await client.complete({ model: 'm', messages: stored, sessionId: 'sid', settings: { maxTokens: 10 } });
   assert.ok(!('session_id' in sent));

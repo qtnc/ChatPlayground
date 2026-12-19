@@ -14,7 +14,7 @@ import { createChat } from '../server/chat.js';
 import { createI18n } from '../server/i18n.js';
 import { conversationTotals, contextLengthFor } from '../server/totals.js';
 import { totalsBlock, totalsSummary, totalsLines } from '../server/views/totals.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const i18n = createI18n();
 const ctxOf = (locale, extra = {}) => ({ locale, formatLocale: locale, t: (key, params) => i18n.t(locale, key, params), ...extra });
@@ -88,7 +88,7 @@ test('totals: no answer, unknown values, partial cost, unknown limit', () => {
 
 test('contextLengthFor: selected model first, else the model of the last answer', () => {
   const known = new Map([['sel', { contextLength: 8000 }], ['model/a', { contextLength: 4000 }], ['router', { contextLength: null }]]);
-  const models = { peek: (id) => known.get(id) ?? null };
+  const models = { peek: ({ model }) => known.get(model) ?? null };
   assert.equal(contextLengthFor({ settings: { model: 'sel' }, messages: MESSAGES }, models), 8000);
   assert.equal(contextLengthFor({ settings: { model: 'router' }, messages: MESSAGES }, models), 4000);
   assert.equal(contextLengthFor({ settings: { model: 'unknown' }, messages: [] }, models), null);
@@ -147,17 +147,20 @@ const MODELS = new Map([
   ['openrouter/free', { id: 'openrouter/free', name: 'Free', contextLength: 10000 }],
   ['paid/model', { id: 'paid/model', name: 'Paid', contextLength: 10000, pricing: { input: 2, output: 10, cacheRead: null, cacheWrite: null } }],
 ]);
-const models = { nameOf: (id) => MODELS.get(id)?.name ?? id, peek: (id) => MODELS.get(id) ?? null, list: async () => [...MODELS.values()], get: async (id) => MODELS.get(id) ?? null };
+const models = {
+  labelOf: ({ model }) => MODELS.get(model)?.name ?? model, peek: ({ model }) => MODELS.get(model) ?? null,
+  load: async () => ({ models: [...MODELS.values()], unavailable: [] }), get: async ({ model }) => MODELS.get(model) ?? null,
+};
 
 before(async () => {
   mock = createMockServer({ delay: 5 });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25, titleWords: 3,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null });
   const chat = createChat({ config, storage, jobs, llm, models, notify: (...args) => wsApi?.publish(...args) });
@@ -227,13 +230,13 @@ test('totals after each answer (ws request) and on reload (page) agree with stor
   assert.equal(reply1.empty, false);
   assert.match(reply1.summary, /^1 answer, \$[\d.]+, context [\d.]+%$/);
   assert.match(reply1.html, /<ul class="totals-list">/);
-  assert.match(reply1.html, /mock\/free-model-a:free \(1 answer\)/);
+  assert.match(reply1.html, /mock\/free-model-a:free, Mock \(1 answer\)/);
 
   await c.request('send', { conversationId: id, text: 'again' });
   await c.next('answer');
   const reply2 = await c.request('totals', { conversationId: id });
   assert.match(reply2.summary, /^2 answers, /);
-  assert.match(reply2.html, /mock\/free-model-a:free \(2 answers\)/);
+  assert.match(reply2.html, /mock\/free-model-a:free, Mock \(2 answers\)/);
 
   // Expected values from the stored messages (what the mock returned).
   const conversation = await storage.getConversation(id);

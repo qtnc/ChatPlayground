@@ -64,10 +64,13 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   filters and sort.
 - **Steps 30 and 31 added and placed before step 28** (user request,
   2026-12-19): model list pagination, then several providers.
-- **Step 30 implemented** (model list pagination, 2026-12-19): tests and
-  browser check (mock) done; user test (JAWS) pending.
-  **Next**: step 31 (several providers, decisions taken), then step 28
-  (workspace links and saving; to detail with the user first).
+- **Step 30 done** (model list pagination, tested by the user with JAWS;
+  2026-12-19).
+- **Step 31 implemented** (several providers, 2026-12-19): tests, browser
+  check (mock), both real model lists and user test of the provider
+  filter (JAWS) done; one real message to each provider pending.
+  **Next**: step 28 (workspace links and saving; to detail with the user
+  first).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -1152,6 +1155,21 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   data-move>`; app.js updates the navs in place. `buildUrl` accepts
   arrays. Quick repeated presses add up (relative to the last page asked
   for). 258 tests. Browser check (mock) done.
+- 2026-12-19 — Step 31 implemented. New `server/providers.js`
+  (`findProvider`, `modelRef`, `modelKey`, `fallbackProvider`);
+  `PROVIDER_DEFAULTS` in config.js; `loadConfig({env})` returns
+  `getApiKey(providerName)`. `createModels`: one source per provider
+  (cache file `models-cache-<name>-<hash>.json`, ignored when the baseUrl
+  changed; the old `models-cache.json` is no longer used), `load()` ->
+  `{models, unavailable}`, a failed list without cache is retried after
+  one minute. `?provider=` filter (shown with two providers or more). A
+  title model whose provider is ignored turns generated titles off. All
+  config files converted; `config.mock.json` has two providers on the same
+  stub ("Mock", "Mock standard"). 264 tests (`test/providers.test.js`).
+  Real lists with the user's config.json: OpenRouter 443, Groq 7 models; no
+  real chat request sent.
+- 2026-12-19 — Step 30 done: user test of the pagination with JAWS fine.
+  Step 31: provider filter tested by the user with JAWS, fine too.
 
 ## 0. Architecture overview
 
@@ -1249,32 +1267,11 @@ config.example.json   committed; config.json is git-ignored
 
 ### Server configuration (`config.json`)
 
-```json
-{
-  "host": "127.0.0.1",
-  "port": 3000,
-  "baseUrl": "https://openrouter.ai/api/v1/",
-  "apiKeyFile": "openrouter.key",
-  "defaultModel": "openrouter/free",
-  "extraBody": {},
-  "extraHeaders": { "HTTP-Referer": "http://localhost", "X-Title": "ChatPlayground" },
-  "messagesPerPage": 20,
-  "conversationsPerPage": 25,
-  "modelsRefreshHours": 24,
-  "requestTimeoutSeconds": 300,
-  "dataDir": "data",
-  "showReasoning": true,
-  "focusOnAnswer": "auto",
-  "titleWords": 8
-}
-```
-
-- `extraBody` is merged into every Chat Completions request body.
-- `extraHeaders` are added to every upstream request.
-- `focusOnAnswer`: `"always"` | `"auto"` | `"never"` (see step 8).
-- `showReasoning`: display returned reasoning text in a collapsed `<details>`.
-- The API key is read from `apiKeyFile` only, never logged, never sent to the client.
-- Later: `titleGeneration: { "enabled": false, "model": "...", "systemPrompt": "..." }`.
+See `config.example.json` and the README (all options, providers table).
+Since step 31 the endpoint options (URL, key, extra headers and body,
+compatibility) belong to each entry of `providers`; `defaultModel` and
+`titleModel` are `{provider, model}`. Keys are never logged, never sent to
+the client.
 
 ### Conversation file format
 
@@ -2431,7 +2428,7 @@ also at the last page; tests pass. User test (JAWS).
 
 ### Step 31 — Several providers (after step 30, before step 28)
 
-User decisions (2026-12-19):
+Implemented 2026-12-19. User decisions (2026-12-19):
 - Config `providers`: list of `{name, baseUrl, apiKeyFile, apiKeyEnvVar,
   extraHeaders, extraBody, sessionIdField, assistantMessages,
   maxTokensField, streamUsage, serverTools}`; everything else stays

@@ -13,7 +13,7 @@ import { createChat } from '../server/chat.js';
 import { createApp } from '../server/app.js';
 import { createI18n } from '../server/i18n.js';
 import { liveTexts, renderLiveMessage } from '../server/views/messages.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const LF = String.fromCharCode(10);
 const FENCE = '`'.repeat(3);
@@ -59,10 +59,10 @@ test('complete blocks keep the code block numbering of the whole text', () => {
 /** createChat with the mock, collecting notifications with their time. */
 async function chatWith(extra = {}) {
   const { storage } = await tempStorage();
-  const config = {
+  const config = testConfig({
     baseUrl, extraBody: {}, extraHeaders: {}, requestTimeoutSeconds: 300, defaultModel: 'openrouter/free',
     messagesPerPage: 20, titleWords: 3, streamToBrowser: true, streamToBrowserIntervalMs: 100, ...extra,
-  };
+  });
   const jobs = new JobManager();
   const pushed = [];
   const i18n = createI18n();

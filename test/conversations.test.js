@@ -13,7 +13,7 @@ import { JobManager } from '../server/jobs.js';
 import { createLlmClient } from '../server/llm.js';
 import { createChat } from '../server/chat.js';
 import { returnAfterDelete } from '../server/routes.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 let mock;
 let server;
@@ -27,12 +27,12 @@ before(async () => {
   mock = createMockServer({ delay: 5, slow: 3000 });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto',
-  };
+  });
   jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 5000 });
   chat = createChat({ config, storage, jobs, llm, notify: (...args) => wsApi?.publish(...args) });

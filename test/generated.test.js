@@ -12,7 +12,7 @@ import { createChat, requestModalities } from '../server/chat.js';
 import { extractGenerated, decodeDataUrl, sniffAudioType, upstreamAssistant, restoreReasoning, LARGE_REASONING_CHARS, GENERATED_IMAGE_TYPES } from '../server/generated.js';
 import { renderMessage } from '../server/views/messages.js';
 import { createI18n } from '../server/i18n.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const i18n = createI18n();
 const ctxFor = (locale) => ({ locale, formatLocale: locale, now: new Date('2027-06-01T12:00:00Z'), t: (key, params) => i18n.t(locale, key, params) });
@@ -163,15 +163,15 @@ before(async () => {
   mock = createMockServer({ delay: 5, verbose: true, log: (line) => logged.push(line) });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'mock/image-model', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25, titleWords: 3,
     maxGeneratedFileSize: 1024 * 1024, resendGeneratedFiles: true,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 2000 });
-  const models = { peek: (id) => (id === 'mock/image-model' ? { id, outputModalities: ['image', 'text'], inputModalities: ['text', 'image'] } : null) };
+  const models = { peek: ({ model: id }) => (id === 'mock/image-model' ? { id, outputModalities: ['image', 'text'], inputModalities: ['text', 'image'] } : null) };
   const notify = (id, build) => {
     const msg = build(en);
     if (msg.type === 'answer' || msg.type === 'error') answers.shift()?.(msg);

@@ -14,6 +14,7 @@ import { modelLine, modelFragment, modelPageBody } from './views/models.js';
 import { parseModelFilters, filterModels } from './models.js';
 import { parametersLine, parametersForm, parametersPageBody, parametersSummary } from './views/parameters.js';
 import { parseParametersForm } from './parameters.js';
+import { findProvider, modelRef, parseModelKey, providerNames } from './providers.js';
 import { html } from './views/html.js';
 import {
   systemPromptArea, systemPromptList, systemPromptPageBody, systemPromptForm, systemPromptDeleteForm,
@@ -50,7 +51,7 @@ export function safeReturnUrl(value) {
 }
 
 /** Models stand-in when the app is created without a models instance (tests). */
-const NO_MODELS = { nameOf: (id) => id, peek: () => null, list: async () => [], get: async () => null };
+const NO_MODELS = { labelOf: (ref) => ref?.model ?? '', peek: () => null, load: async () => ({ models: [], unavailable: [] }), get: async () => null };
 
 export function createRouter({ config = {}, storage, jobs = null, chat = null, models = NO_MODELS, i18n, workspace = chat?.workspace ?? null }) {
   const router = express.Router();
@@ -59,8 +60,10 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   // Streamed answers shown progressively: the focus never moves (the user
   // may already be reading the answer).
   const streamToBrowser = (config.stream ?? DEFAULTS.stream) && (config.streamToBrowser ?? DEFAULTS.streamToBrowser);
-  // Web access is offered only with OpenRouter server tools (step 27).
-  const features = { serverTools: serverToolsEnabled(config) };
+  const providers = providerNames(config);
+  // Web access is offered only with OpenRouter server tools (step 27),
+  // which depend on the provider of the model.
+  const featuresOf = (ref) => ({ serverTools: serverToolsEnabled(findProvider(config, ref.provider)) });
   const clientConfig = { focusOnAnswer: streamToBrowser ? 'never' : config.focusOnAnswer ?? 'auto' };
   const display = { ...displayOptions(config), perPage: messagesPerPage };
   const limit = (key) => config[key] ?? DEFAULTS[key];
@@ -73,7 +76,7 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
 
   /** Options of the file field (limits, modalities of the selected model). */
   function attachmentsOptions(req, settings, initial = []) {
-    const model = models.peek(settings?.model ?? config.defaultModel);
+    const model = models.peek(modelRef(config, settings));
     return {
       maxCount: maxAttachments, maxSize: maxAttachmentSize, maxTotalSize: maxAttachmentsTotalSize, modalities: model?.inputModalities ?? [],
       initial: initial.map((meta) => clientAttachment(req, meta)),
@@ -99,7 +102,7 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   }
 
   function send(req, res, status, options) {
-    res.status(status).type('html').send(String(layout(req, { clientConfig, maxTitleLength, ...options, i18n })));
+    res.status(status).type('html').send(String(layout(req, { clientConfig, maxTitleLength, providers, ...options, i18n })));
   }
 
   async function sendNotFound(req, res, kind) {
@@ -114,11 +117,11 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
    * choice), then link naming the generation parameters in effect.
    */
   async function promptLinesFor(req, conversationId, settings) {
-    const modelId = settings?.model ?? config.defaultModel;
+    const ref = modelRef(config, settings);
     const base = conversationId ? `/c/${conversationId}` : '';
     const target = await systemPromptTarget(req, conversationId);
-    return html`${modelLine(req, { modelName: models.nameOf(modelId), href: buildUrl(`${base}/model`, { return: req.originalUrl }) })}
-${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(modelId), features), href: buildUrl(`${base}/parameters`, { return: req.originalUrl }) })}
+    return html`${modelLine(req, { modelName: models.labelOf(ref), href: buildUrl(`${base}/model`, { return: req.originalUrl }) })}
+${parametersLine(req, { summary: parametersSummary(req, settings, models.peek(ref), featuresOf(ref)), href: buildUrl(`${base}/parameters`, { return: req.originalUrl }) })}
 ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
   }
 
@@ -154,11 +157,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
   }
 
   async function newConversationSettings() {
-    return chat ? chat.newConversationSettings() : { model: config.defaultModel };
-  }
-
-  async function newConversationModel() {
-    return (await newConversationSettings()).model ?? config.defaultModel;
+    return chat ? chat.newConversationSettings() : modelRef(config, null);
   }
 
   router.get('/', async (req, res) => {
@@ -276,7 +275,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     send(req, res, status, {
       title,
       body: generateTitleBody(req, {
-        conversationId: conversation.id, title: conversationTitle(req, conversation), model: models.nameOf(config.titleModel), error, returnUrl,
+        conversationId: conversation.id, title: conversationTitle(req, conversation), model: models.labelOf(config.titleModel), error, returnUrl,
       }),
       sidebar: (await sidebarFor(req, undefined)).html,
     });
@@ -466,25 +465,25 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
   // app.js. POST selects a model (303 to "return", or JSON for app.js).
 
   async function modelTarget(req) {
-    if (req.params.id === undefined) return { conversationId: null, currentId: await newConversationModel(), action: '/model' };
+    if (req.params.id === undefined) return { conversationId: null, current: modelRef(config, await newConversationSettings()), action: '/model' };
     const conversation = isValidId(req.params.id) ? await storage.getConversation(req.params.id) : null;
     if (!conversation) return null;
-    return { conversationId: conversation.id, currentId: conversation.settings?.model ?? config.defaultModel, action: `/c/${conversation.id}/model` };
+    return { conversationId: conversation.id, current: modelRef(config, conversation.settings), action: `/c/${conversation.id}/model` };
   }
 
   async function modelPage(req, res) {
     const target = await modelTarget(req);
     if (!target) return sendNotFound(req, res, 'conversation');
-    const list = await models.list();
+    const { models: list, unavailable } = await models.load();
     const returnUrl = safeReturnUrl(req.query.return);
     // Filters, sort and page from the query (GET form, or app.js for the dialog).
-    const filters = parseModelFilters(req.query);
+    const filters = parseModelFilters(req.query, providers);
     const filtered = filterModels(list, filters);
     const page = paginate(filtered.length, req.query.page, config.modelsPerPage ?? DEFAULTS.modelsPerPage);
     const shown = {
-      models: filtered.slice(page.start, page.end), page, currentId: target.currentId, action: target.action, returnUrl,
+      models: filtered.slice(page.start, page.end), page, unavailable, current: target.current, action: target.action, returnUrl,
       hrefFor: (n) => buildUrl(req.path, {
-        return: returnUrl, q: filters.text || null, in: filters.input, out: filters.output, sort: filters.sort === 'name' ? null : filters.sort, page: n,
+        return: returnUrl, q: filters.text || null, provider: filters.providers, in: filters.input, out: filters.output, sort: filters.sort === 'name' ? null : filters.sort, page: n,
       }),
     };
     if (req.query.fragment === '1') {
@@ -495,7 +494,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     send(req, res, 200, {
       title,
       body: modelPageBody(req, {
-        ...shown, currentName: models.nameOf(target.currentId), filters, pagePath: req.path, total: list.length,
+        ...shown, currentName: models.labelOf(target.current), providers, filters, pagePath: req.path, total: list.length,
       }),
       sidebar: (await sidebarFor(req, undefined)).html,
     });
@@ -506,18 +505,20 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const target = await modelTarget(req);
     const json = wantsJson(req);
     if (!target) return json ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'conversation');
-    const id = req.body?.model;
+    const ref = parseModelKey(req.body?.model);
     // Only a listed model (or the configured default) can be chosen.
-    const model = typeof id === 'string' ? await models.get(id) : null;
-    if (!model && id !== config.defaultModel) {
+    const model = ref ? await models.get(ref) : null;
+    const isDefault = Boolean(ref) && ref.model === config.defaultModel?.model && ref.provider === config.defaultModel?.provider;
+    if (!model && !(isDefault && findProvider(config, ref.provider))) {
       if (json) return res.status(400).json({ error: 'unknown_model' });
       return res.redirect(303, safeReturnUrl(req.body?.return));
     }
-    const modelName = model?.name ?? id;
+    const modelName = models.labelOf(ref);
+    const features = featuresOf(ref);
     let settings;
     try {
       // The parameters in effect depend on the model: their summary is pushed too.
-      settings = await chat.updateSettings(target.conversationId, { model: id }, (ctx, pushed) => ({
+      settings = await chat.updateSettings(target.conversationId, ref, (ctx, pushed) => ({
         modelName, parametersSummary: parametersSummary(ctx, pushed, model, features), inputModalities: model?.inputModalities ?? [],
       }));
     } catch (err) {
@@ -525,7 +526,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       return json ? res.status(err.code === 'not_found' ? 404 : 400).json({ error: err.code }) : sendNotFound(req, res, 'conversation');
     }
     if (!json) return res.redirect(303, safeReturnUrl(req.body?.return));
-    res.json({ ok: true, model: id, modelName, parametersSummary: parametersSummary(req, settings, model, features), inputModalities: model?.inputModalities ?? [] });
+    res.json({ ok: true, ...ref, modelName, parametersSummary: parametersSummary(req, settings, model, features), inputModalities: model?.inputModalities ?? [] });
   }
 
   router.get('/model', modelPage);
@@ -548,8 +549,8 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
   }
 
   async function parametersOptions(target, returnUrl) {
-    const modelId = target.settings.model ?? config.defaultModel;
-    return { settings: target.settings, model: await models.get(modelId), modelName: models.nameOf(modelId), action: target.action, returnUrl, features };
+    const ref = modelRef(config, target.settings);
+    return { settings: target.settings, model: await models.get(ref), modelName: models.labelOf(ref), action: target.action, returnUrl, features: featuresOf(ref) };
   }
 
   async function sendParametersPage(req, res, status, options) {
@@ -574,7 +575,7 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     const target = await parametersTarget(req);
     if (!target) return json ? res.status(404).json({ error: 'not_found' }) : sendNotFound(req, res, 'conversation');
     const options = await parametersOptions(target, safeReturnUrl(req.body?.return));
-    const { patch, errors, values } = parseParametersForm(req.body, options.model, features);
+    const { patch, errors, values } = parseParametersForm(req.body, options.model, options.features);
     if (Object.keys(errors).length) {
       if (json) {
         return res.status(400).json({
@@ -586,14 +587,14 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     let settings;
     try {
       settings = await chat.updateSettings(target.conversationId, patch, (ctx, pushed) => ({
-        modelName: options.modelName, parametersSummary: parametersSummary(ctx, pushed, options.model, features),
+        modelName: options.modelName, parametersSummary: parametersSummary(ctx, pushed, options.model, options.features),
       }));
     } catch (err) {
       if (!(err instanceof ChatError)) throw err;
       return json ? res.status(err.code === 'not_found' ? 404 : 400).json({ error: err.code }) : sendNotFound(req, res, 'conversation');
     }
     if (!json) return res.redirect(303, options.returnUrl);
-    res.json({ ok: true, settings, summary: parametersSummary(req, settings, options.model, features) });
+    res.json({ ok: true, settings, summary: parametersSummary(req, settings, options.model, options.features) });
   }
 
   router.get('/parameters', parametersPage);

@@ -142,9 +142,10 @@ test('last settings and models cache', async () => {
   await storage.saveLastSettings({ model: 'm', temperature: 0.5 });
   assert.deepEqual(await storage.getLastSettings(), { model: 'm', temperature: 0.5 });
 
-  assert.equal(await storage.getModelsCache(), null);
-  await storage.saveModelsCache({ fetchedAt: '2026-11-27T00:00:00.000Z', raw: { data: [] } });
+  assert.equal(await storage.getModelsCache('Provider 1'), null);
+  await storage.saveModelsCache('Provider 1', { fetchedAt: '2026-11-27T00:00:00.000Z', raw: { data: [] } });
   const restarted = createStorage({ dataDir });
   await restarted.init();
-  assert.equal((await restarted.getModelsCache()).fetchedAt, '2026-11-27T00:00:00.000Z', 'survives restart');
+  assert.equal((await restarted.getModelsCache('Provider 1')).fetchedAt, '2026-11-27T00:00:00.000Z', 'survives restart');
+  assert.equal(await restarted.getModelsCache('Provider-1'), null, 'one cache per provider, even with similar names');
 });

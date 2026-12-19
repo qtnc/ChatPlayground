@@ -1,11 +1,29 @@
 {
   "streamToBrowser": true,
   "port": 3000,
+  "providers": [
+    {
+      "name": "Mock",
+      "baseUrl": "http://127.0.0.1:3001/v1/",
+      "apiKeyFile": "",
+      "serverTools": true
+    },
+    {
+      "name": "Mock standard",
+      "baseUrl": "http://127.0.0.1:3001/v1/",
+      "sessionIdField": null,
+      "assistantMessages": "standard",
+      "serverTools": false
+    }
+  ],
+  "defaultModel": {
+    "provider": "Mock",
+    "model": "openrouter/free"
+  },
   "modelsPerPage": 4,
-  "baseUrl": "http://127.0.0.1:3001/v1/",
-  "apiKeyFile": "",
-  "defaultModel": "openrouter/free",
   "dataDir": "data-mock",
-  "titleModel": "mock/title-model",
-  "serverTools": true
+  "titleModel": {
+    "provider": "Mock",
+    "model": "mock/title-model"
+  }
 }

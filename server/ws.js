@@ -107,7 +107,7 @@ function send(socket, message) {
  * @param {object} [deps.chat] chat instance (created here if absent; index.js
  *   creates it first because the HTTP routes use it too)
  * @param {object} [deps.i18n]
- * @param {{peek(id): object|null}} [deps.models] models in memory (context
+ * @param {{peek(ref): object|null}} [deps.models] models in memory (context
  *   length for the totals)
  * @returns {{wss, chat, publish(conversationId, message): number, broadcast(message): number, subscriberCount(conversationId): number, close()}}
  */

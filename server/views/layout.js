@@ -155,13 +155,14 @@ ${hrefFor ? renderPagination(req, pagination, { label: req.t('pagination.convers
  *   page (null = new conversation), sent by app.js in its WebSocket hello;
  *   undefined on other pages (no WebSocket)
  * @param {object} [options.clientConfig] settings for app.js (JSON in the page)
+ * @param {string[]} [options.providers] provider names (model dialog filter)
  * @param {number} [options.maxTitleLength] title field of the rename dialog
  * @param {object} options.i18n i18n instance (languages, client strings)
  * @param {boolean} [options.filesPage] the workspace page (/files): marks
  *   <main> for app.js (WebSocket for change notices) and the header link
  * @param {*} [options.dialogs] more dialogs after <main>
  */
-export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, maxTitleLength, i18n, filesPage = false, dialogs = '' }) {
+export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, maxTitleLength, providers = [], i18n, filesPage = false, dialogs = '' }) {
   const appName = req.t('app.name');
   return html`<!doctype html>
 <html lang="${req.locale}">
@@ -190,7 +191,7 @@ ${body}
 </main>
 ${sidebarHtml ? optionDialogs(req, { maxTitleLength }) : ''}
 ${dialogs}
-${hasPrompt ? html`${modelDialog(req)}
+${hasPrompt ? html`${modelDialog(req, providers)}
 ${parametersDialog(req)}
 ${systemPromptDialog(req)}` : ''}
 </div>

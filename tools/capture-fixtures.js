@@ -20,6 +20,7 @@
 //
 // Options:
 //   --config <file>   configuration file (default: config.json)
+//   --provider <name> provider (default: the one of the default model)
 //   --prefix <name>   fixture name prefix, e.g. "groq" -> groq-chat-success.real.json
 //
 // Request bodies are built by server/llm.js (buildRequestBody) with the
@@ -33,18 +34,25 @@ import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { loadConfig, ROOT_DIR } from '../server/config.js';
 import { buildRequestBody } from '../server/llm.js';
+import { findProvider, providerNames } from '../server/providers.js';
 
 const FIXTURES_DIR = path.join(ROOT_DIR, 'mock', 'fixtures');
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
-  options: { config: { type: 'string' }, prefix: { type: 'string' }, 'no-stream': { type: 'boolean' } },
+  options: { config: { type: 'string' }, provider: { type: 'string' }, prefix: { type: 'string' }, 'no-stream': { type: 'boolean' } },
 });
 const { config, getApiKey } = loadConfig({ configPath: opts.config });
+const provider = findProvider(config, opts.provider ?? config.defaultModel.provider);
+if (!provider) {
+  console.error(`Provider not available. Providers: ${providerNames(config).join(', ')}`);
+  process.exit(1);
+}
+const defaultModel = provider.name === config.defaultModel.provider ? config.defaultModel.model : null;
 const fixtureName = (name) => (opts.prefix ? `${opts.prefix}-${name}` : name);
 
 function headers() {
-  const h = { 'Content-Type': 'application/json', Accept: 'application/json', ...config.extraHeaders };
-  const key = getApiKey();
+  const h = { 'Content-Type': 'application/json', Accept: 'application/json', ...provider.extraHeaders };
+  const key = getApiKey(provider.name);
   if (key) h.Authorization = `Bearer ${key}`;
   return h;
 }
@@ -57,7 +65,7 @@ function save(name, data) {
 }
 
 async function captureModels() {
-  const res = await fetch(new URL('models', config.baseUrl), { headers: headers() });
+  const res = await fetch(new URL('models', provider.baseUrl), { headers: headers() });
   const text = await res.text();
   let body;
   try { body = JSON.parse(text); } catch { body = { nonJsonBody: text }; }
@@ -67,12 +75,12 @@ async function captureModels() {
 }
 
 const compat = () => ({
-  sessionIdField: config.sessionIdField, assistantMessages: config.assistantMessages, maxTokensField: config.maxTokensField,
+  sessionIdField: provider.sessionIdField, assistantMessages: provider.assistantMessages, maxTokensField: provider.maxTokensField,
 });
 
 async function post(request, kind) {
   const started = Date.now();
-  const res = await fetch(new URL('chat/completions', config.baseUrl), {
+  const res = await fetch(new URL('chat/completions', provider.baseUrl), {
     method: 'POST', headers: headers(), body: JSON.stringify(request),
   });
   const text = await res.text();
@@ -94,7 +102,7 @@ async function captureChat(model) {
     systemPrompt: 'You are a concise assistant.',
     settings: { maxTokens: 1000 },
     sessionId: randomUUID(),
-    extraBody: config.extraBody,
+    extraBody: provider.extraBody,
     compat: compat(),
   });
   await post(request, 'chat');
@@ -113,7 +121,7 @@ async function captureFollowup(model) {
     systemPrompt: 'You are a concise assistant.',
     settings: { maxTokens: 1000 },
     sessionId: previous.request.session_id ?? randomUUID(),
-    extraBody: config.extraBody,
+    extraBody: provider.extraBody,
     compat: compat(),
   });
   await post(request, 'followup');
@@ -126,13 +134,13 @@ async function captureStream(model) {
     systemPrompt: 'You are a concise assistant.',
     settings: { maxTokens: 1000 },
     sessionId: randomUUID(),
-    extraBody: config.extraBody,
+    extraBody: provider.extraBody,
     compat: compat(),
     stream: true,
-    streamUsage: config.streamUsage ?? true,
+    streamUsage: provider.streamUsage,
   });
   const started = Date.now();
-  const res = await fetch(new URL('chat/completions', config.baseUrl), {
+  const res = await fetch(new URL('chat/completions', provider.baseUrl), {
     method: 'POST', headers: { ...headers(), Accept: 'text/event-stream' }, body: JSON.stringify(request),
   });
   const sse = await res.text();
@@ -162,15 +170,15 @@ async function captureServerTools(model) {
     systemPrompt: 'You are a concise assistant.',
     settings: { maxTokens: 2000 },
     sessionId: randomUUID(),
-    extraBody: config.extraBody,
+    extraBody: provider.extraBody,
     compat: compat(),
     stream,
-    streamUsage: config.streamUsage ?? true,
+    streamUsage: provider.streamUsage,
     tools,
   });
   request.max_tool_calls = 4;
   const started = Date.now();
-  const res = await fetch(new URL('chat/completions', config.baseUrl), {
+  const res = await fetch(new URL('chat/completions', provider.baseUrl), {
     method: 'POST', headers: { ...headers(), Accept: stream ? 'text/event-stream' : 'application/json' }, body: JSON.stringify(request),
   });
   const text = await res.text();
@@ -182,12 +190,16 @@ async function captureServerTools(model) {
 }
 
 const [cmd, arg] = positionals;
+if (cmd && cmd !== 'models' && !arg && !defaultModel) {
+  console.error('Give a model id: the default model belongs to another provider.');
+  process.exit(1);
+}
 if (cmd === 'models') await captureModels();
-else if (cmd === 'chat') await captureChat(arg || config.defaultModel);
-else if (cmd === 'followup') await captureFollowup(arg || config.defaultModel);
-else if (cmd === 'stream') await captureStream(arg || config.defaultModel);
-else if (cmd === 'servertools') await captureServerTools(arg || config.defaultModel);
+else if (cmd === 'chat') await captureChat(arg || defaultModel);
+else if (cmd === 'followup') await captureFollowup(arg || defaultModel);
+else if (cmd === 'stream') await captureStream(arg || defaultModel);
+else if (cmd === 'servertools') await captureServerTools(arg || defaultModel);
 else {
-  console.error('Usage: node tools/capture-fixtures.js [--config file] [--prefix name] models | chat [model] | followup [model] | stream [model] | servertools [model] [--no-stream]');
+  console.error('Usage: node tools/capture-fixtures.js [--config file] [--provider name] [--prefix name] models | chat [model] | followup [model] | stream [model] | servertools [model] [--no-stream]');
   process.exit(1);
 }

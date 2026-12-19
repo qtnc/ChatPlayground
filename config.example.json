@@ -1,13 +1,34 @@
 {
   "host": "127.0.0.1",
   "port": 3000,
-  "baseUrl": "https://openrouter.ai/api/v1/",
-  "apiKeyFile": "openrouter.key",
-  "defaultModel": "openrouter/free",
-  "extraBody": {},
-  "extraHeaders": {
-    "HTTP-Referer": "http://localhost",
-    "X-Title": "ChatPlayground"
+  "providers": [
+    {
+      "name": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1/",
+      "apiKeyEnvVar": "OPENROUTER_API_KEY",
+      "apiKeyFile": "openrouter.key",
+      "extraHeaders": {
+        "HTTP-Referer": "http://localhost",
+        "X-Title": "ChatPlayground"
+      },
+      "extraBody": {},
+      "streamUsage": true,
+      "sessionIdField": "session_id",
+      "assistantMessages": "raw",
+      "maxTokensField": "max_tokens",
+      "serverTools": "auto"
+    },
+    {
+      "name": "Groq",
+      "baseUrl": "https://api.groq.com/openai/v1/",
+      "apiKeyEnvVar": "GROQ_API_KEY",
+      "apiKeyFile": "groq.key",
+      "sessionIdField": null
+    }
+  ],
+  "defaultModel": {
+    "provider": "OpenRouter",
+    "model": "openrouter/free"
   },
   "messagesPerPage": 20,
   "conversationsPerPage": 25,
@@ -15,7 +36,6 @@
   "modelsRefreshHours": 24,
   "requestTimeoutSeconds": 300,
   "stream": true,
-  "streamUsage": true,
   "maxRequestSeconds": 3600,
   "keepPartialAnswer": false,
   "streamToBrowser": false,
@@ -31,9 +51,6 @@
   "titleExtraBody": {},
   "titleSystemPrompt": null,
   "numberLocale": null,
-  "sessionIdField": "session_id",
-  "assistantMessages": "raw",
-  "maxTokensField": "max_tokens",
   "maxSystemPromptLength": 100000,
   "maxMessageLength": 200000,
   "maxTitleLength": 200,
@@ -50,7 +67,6 @@
   "maxToolRounds": 10,
   "maxToolReadChars": 50000,
   "maxSearchResults": 50,
-  "serverTools": "auto",
   "webSearchEngine": null,
   "webSearchMaxResults": 5,
   "webFetchEngine": "openrouter",

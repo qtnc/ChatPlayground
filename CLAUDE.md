@@ -45,10 +45,10 @@ decisions here, propose a commit).
   `#reasoning`, `#long`…): full list at the top of `mock/server.js`.
 - Real response shapes: `mock/fixtures/*.real.json` (OpenRouter) and
   `mock/fixtures/groq-*.real.json` (Groq); refresh with
-  `tools/capture-fixtures.js [--config file] [--prefix name]` (the `chat`
+  `tools/capture-fixtures.js [--config file] [--provider name] [--prefix name]` (the `chat`
   and `followup` commands use quota).
 - Groq free key: `groq.key` (never read it), config
-  `config.groq.local.json`, launch configuration `app-groq`. Very limited
+  `config.groq.local.json` (Groq alone) or `config.json`, launch configuration `app-groq`. Very limited
   quota (requests and tokens per minute/day): avoid real requests.
 
 ## Accessibility checks
@@ -65,6 +65,7 @@ accessibility checks". Run them only when the user asks.
 
 ## Test endpoint
 
+- `config.json`: providers OpenRouter and Groq (step 31).
 - Base URL: `https://openrouter.ai/api/v1/`
 - Model: `openrouter/free` (verify exact id against `/models`)
 - Key file: `openrouter.key` (git-ignored via `*.key`)
@@ -162,7 +163,25 @@ accessibility checks". Run them only when the user asks.
 - All UI strings in `locales/*.json` (en, fr); no hard-coded UI text.
 - Server binds to 127.0.0.1 by default; no authentication for now.
 - README + LICENSE planned (last step).
-- `apiKeyFile` set to `""` or `null` means no key (no Authorization header), e.g. for the mock stub.
+- Providers (step 31, `server/providers.js`): config `providers`
+  [{name, baseUrl, apiKeyEnvVar, apiKeyFile, extraHeaders, extraBody,
+  streamUsage, sessionIdField, assistantMessages, maxTokensField,
+  serverTools}] (`PROVIDER_DEFAULTS`); the old flat format is refused, no
+  backward compatibility. Key: variable first when set, else file; none
+  configured = no key; configured but not found = provider ignored with a
+  warning, startup fails only without any usable provider.
+  A model is always a reference `{provider: name, model: id}`
+  (`modelRef(config, settings)`; ids are not unique across providers):
+  settings `provider` + `model`, `defaultModel`, `titleModel`,
+  `models.peek/get/labelOf(ref)`, form value `modelKey(ref)`. No stored
+  name = `config.fallbackProvider` (first configured, even if ignored).
+  Provider gone = `provider_unavailable` error on sending, never another
+  provider silently. Messages store `providerName` (`provider` = upstream
+  provider returned by OpenRouter); answers of another provider are
+  re-sent in `standard` form. The provider is always shown (user
+  decision): "Model: name (Groq)", model and message details, totals.
+  One models cache per provider (with its baseUrl). Tests: `testConfig()`
+  in `test/helpers.js` builds a one-provider config from flat options.
 - Page structure: skip link, `<header>` (app name, sidebar toggle,
   language menu), `<nav>` sidebar (H2 "Conversations"), `<main>` (H1 =
   conversation title, live region `#live-status` at its end), then the
@@ -273,7 +292,7 @@ accessibility checks". Run them only when the user asks.
   settings change. Context = last answer's prompt + completion tokens
   against the selected model's context length (else the last answer's
   model).
-- Provider compatibility options (defaults = OpenRouter): `sessionIdField`
+- Provider compatibility options (per provider, defaults = OpenRouter): `sessionIdField`
   (`null`/`""` = not sent; Groq and OpenAI reject `session_id`),
   `assistantMessages` (`raw` re-sends the provider message unchanged,
   `standard` keeps role/content/name/tool_calls/tool_call_id),

@@ -19,7 +19,7 @@ import { setupWebSocket } from '../server/ws.js';
 import { JobManager } from '../server/jobs.js';
 import { createLlmClient, computeCost } from '../server/llm.js';
 import { createChat } from '../server/chat.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const FIXTURES = path.join(ROOT_DIR, 'mock', 'fixtures');
 const mockFixture = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'models.json'), 'utf8'));
@@ -155,7 +155,7 @@ function fakeFetch(responses) {
 test('createModels: fetch once, cache in storage, reuse after restart, refresh when stale', async () => {
   const { storage } = await tempStorage();
   let now = Date.parse('2026-11-27T10:00:00Z');
-  const config = { baseUrl: 'http://upstream.test/api/v1/', extraHeaders: { 'X-Title': 'T' }, modelsRefreshHours: 24 };
+  const config = testConfig({ baseUrl: 'http://upstream.test/api/v1/', extraHeaders: { 'X-Title': 'T' }, modelsRefreshHours: 24 });
   const fetchImpl = fakeFetch([{ body: mockFixture }]);
   const models = createModels({ config, storage, fetchImpl, getApiKey: () => 'k', now: () => now });
   const [a, b] = await Promise.all([models.list(), models.list()]);
@@ -164,11 +164,12 @@ test('createModels: fetch once, cache in storage, reuse after restart, refresh w
   assert.equal(fetchImpl.calls[0].options.headers.Authorization, 'Bearer k');
   assert.equal(fetchImpl.calls[0].options.headers['X-Title'], 'T');
   assert.equal(a.length, 9);
-  assert.equal(a, b);
-  assert.equal(models.nameOf('openrouter/free'), 'Free Models Router');
-  assert.equal(models.nameOf('unknown/model'), 'unknown/model');
-  assert.equal((await models.get('openrouter/free')).id, 'openrouter/free');
-  const stored = await storage.getModelsCache();
+  assert.deepEqual(a, b);
+  assert.equal(models.nameOf({ provider: 'Mock', model: 'openrouter/free' }), 'Free Models Router');
+  assert.equal(models.labelOf({ model: 'openrouter/free' }), 'Free Models Router (Mock)', 'no provider: the first one');
+  assert.equal(models.nameOf({ model: 'unknown/model' }), 'unknown/model');
+  assert.equal((await models.get({ model: 'openrouter/free' })).id, 'openrouter/free');
+  const stored = await storage.getModelsCache('Mock');
   assert.equal(stored.fetchedAt, '2026-11-27T10:00:00.000Z');
   assert.equal(stored.data.data.length, mockFixture.data.length, 'raw JSON stored');
 
@@ -176,7 +177,7 @@ test('createModels: fetch once, cache in storage, reuse after restart, refresh w
   const restartFetch = fakeFetch([new Error('should not be called')]);
   now += 3600 * 1000;
   const restarted = createModels({ config, storage, fetchImpl: restartFetch, now: () => now });
-  assert.equal(restarted.nameOf('openrouter/free'), 'openrouter/free', 'nothing in memory before loading');
+  assert.equal(restarted.nameOf({ model: 'openrouter/free' }), 'openrouter/free', 'nothing in memory before loading');
   assert.equal((await restarted.list()).length, 9);
   assert.equal(restartFetch.calls.length, 0);
 
@@ -191,8 +192,8 @@ test('createModels: fetch once, cache in storage, reuse after restart, refresh w
 
 test('createModels: a failed fetch falls back to the cache, or to an empty list', async () => {
   const { storage } = await tempStorage();
-  const config = { baseUrl: 'http://upstream.test/v1/', extraHeaders: {}, modelsRefreshHours: 1 };
-  await storage.saveModelsCache({ fetchedAt: '2020-01-01T00:00:00.000Z', data: mockFixture });
+  const config = testConfig({ baseUrl: 'http://upstream.test/v1/', extraHeaders: {}, modelsRefreshHours: 1 });
+  await storage.saveModelsCache('Mock', { baseUrl: 'http://upstream.test/v1/', fetchedAt: '2020-01-01T00:00:00.000Z', data: mockFixture });
   const failing = fakeFetch([{ status: 500, body: { error: 'down' } }]);
   const warn = console.warn;
   console.warn = () => {};
@@ -203,10 +204,12 @@ test('createModels: a failed fetch falls back to the cache, or to an empty list'
     assert.equal(failing.calls.length, 1, 'no retry on every call');
 
     const { storage: empty } = await tempStorage();
-    const none = createModels({ config, storage: empty, fetchImpl: fakeFetch([new Error('offline')]) });
+    const offline = fakeFetch([new Error('offline')]);
+    const none = createModels({ config, storage: empty, fetchImpl: offline });
     assert.deepEqual(await none.list(), []);
-    assert.equal(await none.get('openrouter/free'), null);
-    await assert.rejects(none.refresh());
+    assert.equal(await none.get({ model: 'openrouter/free' }), null);
+    assert.deepEqual(await none.load(), { models: [], unavailable: ['Mock'] });
+    assert.equal(offline.calls.length, 1, 'not asked again at once');
   } finally {
     console.warn = warn;
   }
@@ -225,12 +228,12 @@ before(async () => {
   mock = createMockServer({ delay: 5 });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  config = {
+  config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto', modelsRefreshHours: 24,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 5000 });
   const chat = createChat({ config, storage, jobs, llm, notify: (...args) => wsApi?.publish(...args) });
@@ -272,14 +275,14 @@ async function makeConversation(model = 'openrouter/free') {
 test('pages show the current model and a link to change it; the dialog shell is present', async () => {
   const c = await makeConversation('openai/gpt-6.2-astra-pro');
   const { body } = await request('GET', `/c/${c.id}`);
-  assert.ok(body.includes(`<p class="model-line"><a id="change-model-link" href="/c/${c.id}/model?return=${encodeURIComponent(`/c/${c.id}`)}">Model: <span id="current-model-name">OpenAI: GPT-6.2 Astra Pro</span></a></p>`), 'one link naming the model');
+  assert.ok(body.includes(`<p class="model-line"><a id="change-model-link" href="/c/${c.id}/model?return=${encodeURIComponent(`/c/${c.id}`)}">Model: <span id="current-model-name">OpenAI: GPT-6.2 Astra Pro (Mock)</span></a></p>`), 'one link naming the model');
   assert.match(body, /<dialog id="model-dialog" class="model-dialog" aria-labelledby="model-dialog-heading">\s*<h1 id="model-dialog-heading">Choose a model<\/h1>/);
   assert.match(body, /<label for="model-filter">Filter by name<\/label>\s*<input type="search" id="model-filter" autocomplete="off">\s*<details class="model-filters" id="model-dialog-filters">\s*<summary>Filters and sort: no filter, by name<\/summary>[\s\S]*?<\/details>\s*<p id="model-count" role="status"><\/p>/);
   assert.match(body, /<input type="checkbox" id="model-dialog-in-image" name="in" value="image"> <label for="model-dialog-in-image">Images<\/label>/);
   assert.match(body, /<input type="checkbox" id="model-dialog-out-tools" name="out" value="tools"> <label for="model-dialog-out-tools">Tool calls<\/label>/);
   assert.match(body, /<input type="radio" id="model-dialog-sort-name" name="sort" value="name" checked>/);
   const home = await request('GET', '/', { lang: 'fr' });
-  assert.ok(home.body.includes('<a id="change-model-link" href="/model?return=%2F">Modèle : <span id="current-model-name">Free Models Router</span></a>'));
+  assert.ok(home.body.includes('<a id="change-model-link" href="/model?return=%2F">Modèle : <span id="current-model-name">Free Models Router (Mock)</span></a>'));
 });
 
 test('model page (without JavaScript) and dialog fragment', async () => {
@@ -289,15 +292,15 @@ test('model page (without JavaScript) and dialog fragment', async () => {
   assert.match(page.body, /<title>Choose a model – ChatPlayground<\/title>/);
   assert.match(page.body, /<h1>Choose a model<\/h1>/);
   assert.ok(page.body.includes(`<form id="model-list-form" class="model-list" method="post" action="/c/${c.id}/model">`));
-  assert.ok(page.body.includes('<h2><button type="submit" name="model" value="openrouter/free" class="model-select">Free Models Router</button> <span class="model-current">(current model)</span></h2>'));
-  assert.ok(page.body.includes('<h2><button type="submit" name="model" value="mistralai/pixtral-large-2502" class="model-select">Mistral: Pixtral Large 2502</button></h2>'));
-  assert.ok(page.body.includes('value="mock/image-only"'), 'model without text output listed');
+  assert.ok(page.body.includes('<h2><button type="submit" name="model" value="Mock/openrouter/free" class="model-select">Free Models Router</button> <span class="model-current">(current model)</span></h2>'));
+  assert.ok(page.body.includes('<h2><button type="submit" name="model" value="Mock/mistralai/pixtral-large-2502" class="model-select">Mistral: Pixtral Large 2502</button></h2>'));
+  assert.ok(page.body.includes('value="Mock/mock/image-only"'), 'model without text output listed');
   assert.equal((page.body.match(/class="model-item/g) ?? []).length, 9);
 
   const fragment = await request('GET', `/c/${c.id}/model?fragment=1&return=%2F`);
   assert.ok(fragment.body.startsWith('<div class="model-results" data-page="1" data-page-count="1" data-status="9 models" data-page-status="9 models">'), 'only the list');
   assert.ok(!fragment.body.includes('<nav'), 'no pagination for one page');
-  assert.ok(fragment.body.includes('<h2><button type="submit" name="model" value="openrouter/free"'), 'H2 in the dialog too (its title is the H1)');
+  assert.ok(fragment.body.includes('<h2><button type="submit" name="model" value="Mock/openrouter/free"'), 'H2 in the dialog too (its title is the H1)');
   // Description (Markdown) and links when the /models entry has them.
   assert.ok(fragment.body.includes('<div class="model-description markdown"><p>The simplest way to get free inference.'));
   const mockBase = `http://127.0.0.1:${mock.address().port}`;
@@ -311,7 +314,7 @@ test('model page (without JavaScript) and dialog fragment', async () => {
 test('model list pagination: page without JavaScript and dialog fragment', async () => {
   config.modelsPerPage = 4;
   try {
-    const idsOf = (body) => [...body.matchAll(/name="model" value="([^"]+)"/g)].map((m) => m[1]);
+    const idsOf = (body) => [...body.matchAll(/name="model" value="Mock\/([^"]+)"/g)].map((m) => m[1]);
     const pages = [];
     for (const n of [1, 2, 3]) pages.push((await request('GET', `/model?return=%2F&page=${n}`)).body);
     assert.deepEqual(pages.map((b) => idsOf(b).length), [4, 4, 1]);
@@ -340,8 +343,8 @@ test('model list pagination: page without JavaScript and dialog fragment', async
 });
 
 test('model filters and sort: helpers, page form without JavaScript', async () => {
-  assert.deepEqual(parseModelFilters({ q: ' Gem ', in: ['image', 'bogus', 'image'], out: 'tools', sort: 'price-desc' }), { text: 'Gem', input: ['image'], output: ['tools'], sort: 'price-desc' });
-  assert.deepEqual(parseModelFilters({ sort: 'size' }), { text: '', input: [], output: [], sort: 'name' });
+  assert.deepEqual(parseModelFilters({ q: ' Gem ', in: ['image', 'bogus', 'image'], out: 'tools', sort: 'price-desc' }), { text: 'Gem', providers: [], input: ['image'], output: ['tools'], sort: 'price-desc' });
+  assert.deepEqual(parseModelFilters({ sort: 'size' }), { text: '', providers: [], input: [], output: [], sort: 'name' });
   const list = normalizeModels(mockFixture);
   const ids = (filters) => filterModels(list, { text: '', input: [], output: [], sort: 'name', ...filters }).map((m) => m.id);
   assert.deepEqual(ids({ input: ['audio'] }), ['google/gemini-4-neon', 'xiaomi/mimo-v2.6-flash-mopd']);
@@ -370,7 +373,7 @@ test('model filters and sort: helpers, page form without JavaScript', async () =
   assert.match(page.body, /<input type="checkbox" id="models-page-in-image" name="in" value="image" checked>/);
   assert.match(page.body, /<input type="radio" id="models-page-sort-price-desc" name="sort" value="price-desc" checked>/);
   assert.match(page.body, /<p class="model-count">6 models<\/p>/);
-  const order = [...page.body.matchAll(/name="model" value="([^"]+)"/g)].map((m) => m[1]);
+  const order = [...page.body.matchAll(/name="model" value="Mock\/([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(order, ['openai/gpt-6.2-astra-pro', 'google/gemini-4-neon', 'google/gemini-nano-banana-2.1', 'xiaomi/mimo-v2.6-flash-mopd', 'openrouter/free', 'inclusionai/ling-3.2-flash:free']);
   const none = await request('GET', '/model?q=zzz', { lang: 'fr' });
   assert.match(none.body, /<p class="model-list-empty">Aucun modèle ne correspond<\/p>/);
@@ -385,33 +388,33 @@ test('selecting a model: stored per conversation and as last settings, subscribe
   ws.send(JSON.stringify({ type: 'hello', id: 1, conversationId: c.id }));
   await new Promise((resolve) => ws.once('message', resolve));
 
-  const r = await request('POST', `/c/${c.id}/model`, { body: { model: 'mistralai/pixtral-large-2502' }, json: true });
-  assert.deepEqual(r.data, { ok: true, model: 'mistralai/pixtral-large-2502', modelName: 'Mistral: Pixtral Large 2502', parametersSummary: 'provider defaults', inputModalities: ['text', 'image'] });
+  const r = await request('POST', `/c/${c.id}/model`, { body: { model: 'Mock/mistralai/pixtral-large-2502' }, json: true });
+  assert.deepEqual(r.data, { ok: true, provider: 'Mock', model: 'mistralai/pixtral-large-2502', modelName: 'Mistral: Pixtral Large 2502 (Mock)', parametersSummary: 'provider defaults', inputModalities: ['text', 'image'] });
   assert.equal((await storage.getConversation(c.id)).settings.model, 'mistralai/pixtral-large-2502');
   assert.equal((await storage.getLastSettings()).model, 'mistralai/pixtral-large-2502');
   const msg = await pushed;
-  assert.equal(msg.modelName, 'Mistral: Pixtral Large 2502');
+  assert.equal(msg.modelName, 'Mistral: Pixtral Large 2502 (Mock)');
   assert.equal(msg.settings.model, 'mistralai/pixtral-large-2502');
   assert.deepEqual(msg.inputModalities, ['text', 'image']);
   ws.close();
 
-  const bad = await request('POST', `/c/${c.id}/model`, { body: { model: 'mock/not-listed' }, json: true });
+  const bad = await request('POST', `/c/${c.id}/model`, { body: { model: 'Mock/mock/not-listed' }, json: true });
   assert.equal(bad.status, 400);
   assert.deepEqual(bad.data, { error: 'unknown_model' });
-  assert.equal((await request('POST', `/c/${randomUUID()}/model`, { body: { model: 'openrouter/free' }, json: true })).status, 404);
+  assert.equal((await request('POST', `/c/${randomUUID()}/model`, { body: { model: 'Mock/openrouter/free' }, json: true })).status, 404);
 
   // Without JavaScript: redirect back.
-  const plain = await request('POST', `/c/${c.id}/model`, { body: { model: 'openrouter/free', return: `/c/${c.id}` } });
+  const plain = await request('POST', `/c/${c.id}/model`, { body: { model: 'Mock/openrouter/free', return: `/c/${c.id}` } });
   assert.equal(plain.status, 303);
   assert.equal(plain.location, `/c/${c.id}`);
   assert.equal((await storage.getConversation(c.id)).settings.model, 'openrouter/free');
 });
 
 test('model chosen on the new conversation page is used by the next conversation', async () => {
-  const r = await request('POST', '/model', { body: { model: 'google/gemini-4-neon' }, json: true });
+  const r = await request('POST', '/model', { body: { model: 'Mock/google/gemini-4-neon' }, json: true });
   assert.equal(r.data.ok, true);
   const home = await request('GET', '/');
-  assert.ok(home.body.includes('<span id="current-model-name">Google: Gemini 4 Neon</span>'));
+  assert.ok(home.body.includes('<span id="current-model-name">Google: Gemini 4 Neon (Mock)</span>'));
   const ws = new WebSocket(`ws://${base}/ws`);
   await new Promise((resolve) => ws.once('open', resolve));
   const reply = new Promise((resolve) => ws.on('message', (d) => { const m = JSON.parse(d); if (m.type === 'accepted') resolve(m); }));

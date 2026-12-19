@@ -1,6 +1,7 @@
 // Server configuration: loads config.json, applies defaults, validates values
-// and reads the API key file. The key is kept out of the config object so it
-// can never be serialised, logged or sent to a client by accident.
+// and reads the API keys (environment variables or key files). The keys are
+// kept out of the config object so they can never be serialised, logged or
+// sent to a client by accident.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,14 +9,38 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** Options of one entry of `providers` (name and baseUrl are required). */
+export const PROVIDER_DEFAULTS = Object.freeze({
+  name: '',
+  baseUrl: '',
+  // API key: the environment variable wins when it is set, else the file.
+  // Neither configured = no key (local servers); configured but not found =
+  // the provider is ignored (with a warning).
+  apiKeyEnvVar: null,
+  apiKeyFile: null,
+  extraBody: {},
+  extraHeaders: {},
+  // Sends stream_options.include_usage when streaming.
+  streamUsage: true,
+  // Compatibility (defaults: OpenRouter).
+  // Compatibility options (defaults = OpenRouter).
+  sessionIdField: 'session_id',
+  assistantMessages: 'raw',
+  maxTokensField: 'max_tokens',
+  // Server tools (step 27): tools run by OpenRouter (web search, web page
+  // fetch, date). "auto" = on when the baseUrl host is openrouter.ai;
+  // true / false force it. Without them, no web access is offered and the
+  // date comes from our get_datetime tool.
+  serverTools: 'auto',
+});
+
 export const DEFAULTS = Object.freeze({
   host: '127.0.0.1',
   port: 3000,
-  baseUrl: 'https://openrouter.ai/api/v1/',
-  apiKeyFile: 'openrouter.key',
-  defaultModel: 'openrouter/free',
-  extraBody: {},
-  extraHeaders: {},
+  // Required: list of providers (PROVIDER_DEFAULTS), and the model of the
+  // first conversation as {provider: name, model: id}.
+  providers: [],
+  defaultModel: null,
   messagesPerPage: 20,
   conversationsPerPage: 25,
   modelsPerPage: 25,
@@ -23,10 +48,9 @@ export const DEFAULTS = Object.freeze({
   // Streaming upstream (the browser still gets one complete answer):
   // requestTimeoutSeconds = inactivity timeout when streaming, whole
   // request otherwise; maxRequestSeconds = total cap when streaming (0 =
-  // none); streamUsage sends stream_options.include_usage.
+  // none).
   requestTimeoutSeconds: 300,
   stream: true,
-  streamUsage: true,
   maxRequestSeconds: 3600,
   // Stop / error after part of a streamed answer: keep it, marked
   // incomplete (true), or drop it and put the message back (false).
@@ -53,10 +77,6 @@ export const DEFAULTS = Object.freeze({
   titleExtraBody: {},
   titleSystemPrompt: null,
   numberLocale: null,
-  // Provider compatibility (defaults: OpenRouter).
-  sessionIdField: 'session_id',
-  assistantMessages: 'raw',
-  maxTokensField: 'max_tokens',
   // Length limits (characters): system prompt content, user message,
   // conversation title.
   maxSystemPromptLength: 100_000,
@@ -86,14 +106,10 @@ export const DEFAULTS = Object.freeze({
   maxToolRounds: 10,
   maxToolReadChars: 50_000,
   maxSearchResults: 50,
-  // Server tools (step 27): tools run by OpenRouter (web search, web page
-  // fetch, date). "auto" = on when the baseUrl host is openrouter.ai;
-  // true / false force it. Without them, no web access is offered and the
-  // date comes from our get_datetime tool. Web search engine (null =
-  // OpenRouter's choice: the model's native search, else Exa) and results
-  // per search; web fetch engine ("openrouter" is free); server tool calls
-  // allowed per request (OpenRouter's max_tool_calls, at most 30).
-  serverTools: 'auto',
+  // Server tools (step 27, provider option serverTools): web search engine
+  // (null = OpenRouter's choice: the model's native search, else Exa) and
+  // results per search; web fetch engine ("openrouter" is free); server tool
+  // calls allowed per request (OpenRouter's max_tool_calls, at most 30).
   webSearchEngine: null,
   webSearchMaxResults: 5,
   webFetchEngine: 'openrouter',
@@ -103,12 +119,13 @@ export const DEFAULTS = Object.freeze({
 export const WEB_SEARCH_ENGINES = Object.freeze(['auto', 'native', 'exa', 'firecrawl', 'parallel', 'perplexity']);
 export const WEB_FETCH_ENGINES = Object.freeze(['auto', 'native', 'exa', 'openrouter', 'firecrawl', 'parallel']);
 
-/** True when OpenRouter server tools are used (config serverTools). */
-export function serverToolsEnabled(config) {
-  const value = config?.serverTools ?? DEFAULTS.serverTools;
+/** True when OpenRouter server tools are used with this provider. */
+export function serverToolsEnabled(provider) {
+  if (!provider) return false;
+  const value = provider.serverTools ?? PROVIDER_DEFAULTS.serverTools;
   if (value === true || value === false) return value;
   try {
-    const host = new URL(config?.baseUrl ?? DEFAULTS.baseUrl).hostname.toLowerCase();
+    const host = new URL(provider.baseUrl).hostname.toLowerCase();
     return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
   } catch {
     return false;
@@ -148,24 +165,14 @@ function checkString(cfg, key) {
 function validate(cfg) {
   checkString(cfg, 'host');
   checkPositiveInt(cfg, 'port', 65535);
-  checkString(cfg, 'baseUrl');
-  let url;
-  try {
-    url = new URL(cfg.baseUrl);
-  } catch {
-    throw new ConfigError(`"baseUrl" is not a valid URL: ${cfg.baseUrl}`);
+  if (!Array.isArray(cfg.providers) || !cfg.providers.length) {
+    throw new ConfigError('"providers" must be a list with at least one provider (see config.example.json).');
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new ConfigError('"baseUrl" must use http or https.');
-  }
-  if (cfg.apiKeyFile !== null && typeof cfg.apiKeyFile !== 'string') {
-    throw new ConfigError('"apiKeyFile" must be a file path, or null/"" when no key is needed (e.g. mock server).');
-  }
-  checkString(cfg, 'defaultModel');
-  if (!isPlainObject(cfg.extraBody)) throw new ConfigError('"extraBody" must be a JSON object.');
-  if (!isPlainObject(cfg.extraHeaders) || !Object.values(cfg.extraHeaders).every((v) => typeof v === 'string')) {
-    throw new ConfigError('"extraHeaders" must be a JSON object with string values.');
-  }
+  cfg.providers.forEach((p, i) => validateProvider(p, i));
+  const names = cfg.providers.map((p) => p.name.toLowerCase());
+  const twice = cfg.providers.find((p, i) => names.indexOf(p.name.toLowerCase()) !== i);
+  if (twice) throw new ConfigError(`"providers": the name ${JSON.stringify(twice.name)} is used twice.`);
+  checkModelRef(cfg, 'defaultModel');
   checkPositiveInt(cfg, 'messagesPerPage', 1000);
   checkPositiveInt(cfg, 'conversationsPerPage', 1000);
   checkPositiveInt(cfg, 'modelsPerPage', 1000);
@@ -173,7 +180,7 @@ function validate(cfg) {
     throw new ConfigError('"modelsRefreshHours" must be a positive number.');
   }
   checkPositiveInt(cfg, 'requestTimeoutSeconds', 86400);
-  for (const key of ['stream', 'streamUsage', 'keepPartialAnswer', 'streamToBrowser']) {
+  for (const key of ['stream', 'keepPartialAnswer', 'streamToBrowser']) {
     if (typeof cfg[key] !== 'boolean') throw new ConfigError(`"${key}" must be true or false.`);
   }
   if (!Number.isInteger(cfg.maxRequestSeconds) || cfg.maxRequestSeconds < 0 || cfg.maxRequestSeconds > 7 * 86400) {
@@ -190,9 +197,7 @@ function validate(cfg) {
     throw new ConfigError(`"focusOnAnswer" must be one of: ${FOCUS_MODES.join(', ')}.`);
   }
   checkPositiveInt(cfg, 'titleWords', 100);
-  if (cfg.titleModel !== null && typeof cfg.titleModel !== 'string') {
-    throw new ConfigError('"titleModel" must be a model id, or null/"" to keep the first words of the first message as title.');
-  }
+  if (cfg.titleModel !== null && cfg.titleModel !== '') checkModelRef(cfg, 'titleModel');
   checkPositiveInt(cfg, 'titleMaxTokens', 100000);
   if (!isPlainObject(cfg.titleExtraBody)) throw new ConfigError('"titleExtraBody" must be a JSON object.');
   if (cfg.titleSystemPrompt !== null && typeof cfg.titleSystemPrompt !== 'string') {
@@ -206,12 +211,6 @@ function validate(cfg) {
       valid = false;
     }
     if (!valid) throw new ConfigError(`"numberLocale" must be null or a language tag such as "de-CH" (got ${JSON.stringify(cfg.numberLocale)}).`);
-  }
-  if (cfg.sessionIdField !== null && (typeof cfg.sessionIdField !== 'string' || !/^[A-Za-z_][\w-]*$|^$/.test(cfg.sessionIdField))) {
-    throw new ConfigError(`"sessionIdField" must be a field name such as "session_id", or null/"" to send no session id (got ${JSON.stringify(cfg.sessionIdField)}).`);
-  }
-  if (!ASSISTANT_MESSAGE_MODES.includes(cfg.assistantMessages)) {
-    throw new ConfigError(`"assistantMessages" must be one of: ${ASSISTANT_MESSAGE_MODES.join(', ')}.`);
   }
   checkPositiveInt(cfg, 'maxSystemPromptLength', 10_000_000);
   checkPositiveInt(cfg, 'maxMessageLength', 10_000_000);
@@ -230,9 +229,6 @@ function validate(cfg) {
   checkPositiveInt(cfg, 'maxToolRounds', 100);
   checkPositiveInt(cfg, 'maxToolReadChars', 10_000_000);
   checkPositiveInt(cfg, 'maxSearchResults', 10_000);
-  if (cfg.serverTools !== 'auto' && typeof cfg.serverTools !== 'boolean') {
-    throw new ConfigError('"serverTools" must be "auto", true or false.');
-  }
   if (cfg.webSearchEngine !== null && cfg.webSearchEngine !== '' && !WEB_SEARCH_ENGINES.includes(cfg.webSearchEngine)) {
     throw new ConfigError(`"webSearchEngine" must be null or one of: ${WEB_SEARCH_ENGINES.join(', ')}.`);
   }
@@ -242,26 +238,76 @@ function validate(cfg) {
   }
   checkPositiveInt(cfg, 'maxServerToolCalls', 30);
   if (typeof cfg.resendGeneratedFiles !== 'boolean') throw new ConfigError('"resendGeneratedFiles" must be true or false.');
-  if (!MAX_TOKENS_FIELDS.includes(cfg.maxTokensField)) {
-    throw new ConfigError(`"maxTokensField" must be one of: ${MAX_TOKENS_FIELDS.join(', ')}.`);
+}
+
+/** A model option: {provider: name of a configured provider, model: id}. */
+function checkModelRef(cfg, key) {
+  const ref = cfg[key];
+  if (!isPlainObject(ref) || typeof ref.provider !== 'string' || typeof ref.model !== 'string' || !ref.model.trim()) {
+    throw new ConfigError(`"${key}" must be {"provider": "<name>", "model": "<model id>"}.`);
+  }
+  if (!cfg.providers.some((p) => p.name === ref.provider)) {
+    throw new ConfigError(`"${key}": no provider is named ${JSON.stringify(ref.provider)} (providers: ${cfg.providers.map((p) => p.name).join(', ')}).`);
   }
 }
 
-function readApiKey(cfg, rootDir) {
-  if (!cfg.apiKeyFile) return null;
-  const keyPath = path.resolve(rootDir, cfg.apiKeyFile);
-  let key;
-  try {
-    key = fs.readFileSync(keyPath, 'utf8').trim();
-  } catch (err) {
-    if (err.code === 'ENOENT') {
-      throw new ConfigError(`API key file not found: ${keyPath}\n` +
-        'Create it with your API key on a single line, or set "apiKeyFile" to "" if no key is needed.');
-    }
-    throw new ConfigError(`Cannot read API key file ${keyPath}: ${err.message}`);
+function validateProvider(p, index) {
+  const fail = (text) => { throw new ConfigError(`Provider ${p.name ? JSON.stringify(p.name) : index + 1}: ${text}`); };
+  if (typeof p.name !== 'string' || !p.name.trim() || p.name !== p.name.trim() || p.name.length > 100) {
+    throw new ConfigError(`Provider ${index + 1}: "name" must be a text of 1 to 100 characters, without spaces around it.`);
   }
-  if (!key) throw new ConfigError(`API key file is empty: ${keyPath}`);
-  return key;
+  let url = null;
+  try {
+    url = new URL(p.baseUrl);
+  } catch {
+    fail(`"baseUrl" is not a valid URL: ${p.baseUrl}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') fail('"baseUrl" must use http or https.');
+  if (p.apiKeyFile !== null && typeof p.apiKeyFile !== 'string') fail('"apiKeyFile" must be a file path, or null/"" for no key file.');
+  if (p.apiKeyEnvVar !== null && typeof p.apiKeyEnvVar !== 'string') fail('"apiKeyEnvVar" must be the name of an environment variable, or null/"".');
+  if (!isPlainObject(p.extraBody)) fail('"extraBody" must be a JSON object.');
+  if (!isPlainObject(p.extraHeaders) || !Object.values(p.extraHeaders).every((v) => typeof v === 'string')) {
+    fail('"extraHeaders" must be a JSON object with string values.');
+  }
+  if (typeof p.streamUsage !== 'boolean') fail('"streamUsage" must be true or false.');
+  if (p.sessionIdField !== null && (typeof p.sessionIdField !== 'string' || !/^[A-Za-z_][\w-]*$|^$/.test(p.sessionIdField))) {
+    fail(`"sessionIdField" must be a field name such as "session_id", or null/"" to send no session id (got ${JSON.stringify(p.sessionIdField)}).`);
+  }
+  if (!ASSISTANT_MESSAGE_MODES.includes(p.assistantMessages)) fail(`"assistantMessages" must be one of: ${ASSISTANT_MESSAGE_MODES.join(', ')}.`);
+  if (!MAX_TOKENS_FIELDS.includes(p.maxTokensField)) fail(`"maxTokensField" must be one of: ${MAX_TOKENS_FIELDS.join(', ')}.`);
+  if (p.serverTools !== 'auto' && typeof p.serverTools !== 'boolean') fail('"serverTools" must be "auto", true or false.');
+}
+
+/**
+ * API key of a provider.
+ * @returns {{key: string|null, problem: string|null}} problem: a key is
+ *   configured but cannot be found (never contains the key)
+ */
+function readApiKey(provider, rootDir, env) {
+  const { apiKeyEnvVar, apiKeyFile } = provider;
+  if (!apiKeyEnvVar && !apiKeyFile) return { key: null, problem: null };
+  const fromEnv = apiKeyEnvVar ? env[apiKeyEnvVar]?.trim() : '';
+  if (fromEnv) return { key: fromEnv, problem: null };
+  const envProblem = apiKeyEnvVar ? `environment variable ${apiKeyEnvVar} not set` : null;
+  if (!apiKeyFile) return { key: null, problem: envProblem };
+  const keyPath = path.resolve(rootDir, apiKeyFile);
+  let problem;
+  try {
+    const key = fs.readFileSync(keyPath, 'utf8').trim();
+    if (key) return { key, problem: null };
+    problem = `API key file is empty: ${keyPath}`;
+  } catch (err) {
+    problem = err.code === 'ENOENT' ? `API key file not found: ${keyPath}` : `cannot read API key file ${keyPath}: ${err.message}`;
+  }
+  return { key: null, problem: [envProblem, problem].filter(Boolean).join(', ') };
+}
+
+/** Remove comments ("//" keys) and warn about unknown keys. */
+function cleanKeys(object, known, where) {
+  const out = Object.fromEntries(Object.entries(object).filter(([key]) => !key.startsWith('//')));
+  const unknown = Object.keys(out).filter((k) => !(k in known));
+  if (unknown.length) console.warn(`Warning: unknown configuration keys ignored${where}: ${unknown.join(', ')}`);
+  return out;
 }
 
 /**
@@ -269,9 +315,12 @@ function readApiKey(cfg, rootDir) {
  * @param {object} [options]
  * @param {string} [options.rootDir] project root, relative paths are resolved against it
  * @param {string} [options.configPath] path of the config file (default: <rootDir>/config.json)
- * @returns {{config: object, getApiKey: () => (string|null)}}
+ * @param {Record<string, string|undefined>} [options.env] environment variables
+ * @returns {{config: object, getApiKey: (provider: string) => (string|null)}}
+ *   config.providers: the usable providers only; config.fallbackProvider:
+ *   name of the first one configured (see providers.js)
  */
-export function loadConfig({ rootDir = ROOT_DIR, configPath } = {}) {
+export function loadConfig({ rootDir = ROOT_DIR, configPath, env = process.env } = {}) {
   const file = path.resolve(rootDir, configPath ?? 'config.json');
   let text;
   try {
@@ -291,21 +340,38 @@ export function loadConfig({ rootDir = ROOT_DIR, configPath } = {}) {
   }
   if (!isPlainObject(parsed)) throw new ConfigError(`${file} must contain a JSON object.`);
 
-  // Keys starting with "//" are comments (JSON has none): ignored silently.
-  for (const key of Object.keys(parsed)) if (key.startsWith('//')) delete parsed[key];
-  const unknown = Object.keys(parsed).filter((k) => !(k in DEFAULTS));
-  if (unknown.length) {
-    console.warn(`Warning: unknown configuration keys ignored: ${unknown.join(', ')}`);
+  // Before several providers: these options were at the top level.
+  const moved = Object.keys(parsed).filter((k) => k in PROVIDER_DEFAULTS);
+  if (moved.length) {
+    throw new ConfigError(`${file}: these options now belong to an entry of "providers": ${moved.join(', ')} (see config.example.json).`);
   }
-
-  const cfg = { ...structuredClone(DEFAULTS), ...parsed };
+  const cfg = { ...structuredClone(DEFAULTS), ...cleanKeys(parsed, DEFAULTS, '') };
+  if (Array.isArray(cfg.providers)) {
+    cfg.providers = cfg.providers.map((p, i) => {
+      if (!isPlainObject(p)) throw new ConfigError(`Provider ${i + 1} must be a JSON object.`);
+      return { ...structuredClone(PROVIDER_DEFAULTS), ...cleanKeys(p, PROVIDER_DEFAULTS, ` (provider ${p.name ?? i + 1})`) };
+    });
+  }
   validate(cfg);
-  if (!cfg.baseUrl.endsWith('/')) cfg.baseUrl += '/';
+  for (const p of cfg.providers) if (!p.baseUrl.endsWith('/')) p.baseUrl += '/';
   cfg.dataDir = path.resolve(rootDir, cfg.dataDir);
 
-  const apiKey = readApiKey(cfg, rootDir);
+  const keys = new Map();
+  const problems = [];
+  for (const p of cfg.providers) {
+    const { key, problem } = readApiKey(p, rootDir, env);
+    if (problem) problems.push(`${p.name}: ${problem}`);
+    else keys.set(p.name, key);
+  }
+  if (!keys.size) {
+    throw new ConfigError(`No usable provider.\n${problems.join('\n')}\n` +
+      'Provide an API key, or remove "apiKeyFile" and "apiKeyEnvVar" from a provider that needs none.');
+  }
+  for (const problem of problems) console.warn(`Warning: provider ignored - ${problem}`);
+  cfg.fallbackProvider = cfg.providers[0].name;
+  cfg.providers = Object.freeze(cfg.providers.filter((p) => keys.has(p.name)).map((p) => Object.freeze(p)));
   return {
     config: Object.freeze(cfg),
-    getApiKey: () => apiKey,
+    getApiKey: (provider) => keys.get(provider) ?? null,
   };
 }

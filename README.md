@@ -21,7 +21,10 @@ everyone.
 - Real server-rendered pages with stable URLs (`/c/<id>?page=N`); a
   WebSocket is only used for the live work on the current page.
   Requests survive page changes and reconnections.
-- Model choice in a dialog with a filter by name, filters by capability
+- Several providers at once (e.g. OpenRouter, Groq and a local server):
+  the models of all of them are listed together, and each request goes to
+  the provider of the chosen model.
+- Model choice in a dialog with a filter by name, filters by provider and capability
   (input: text, images, audio, video, files; output: text, images,
   audio, tool calls) and a sort by name or price (input + output price), the model's
   capabilities, prices and context length (from the provider's
@@ -183,11 +186,12 @@ The full list is at the top of `mock/server.js`.
 
 ## Configuration
 
-Copy `config.example.json` to `config.json` and adjust it. Put your API
-key alone on one line in a file (by default `openrouter.key` in the
-project folder); files ending in `.key` and `config.json` are ignored by
-git. The key is only read by the server: it is never logged or sent to
-the browser.
+Copy `config.example.json` to `config.json` and adjust it: keep the
+providers you use. Give each API key either in an environment variable
+(`apiKeyEnvVar`) or alone on one line in a file (`apiKeyFile`, e.g.
+`openrouter.key` in the project folder); files ending in `.key` and
+`config.json` are ignored by git. The keys are only read by the server:
+they are never logged or sent to the browser.
 
 Start the application:
 
@@ -198,21 +202,17 @@ npm start
 and open <http://127.0.0.1:3000/>. Another configuration file can be
 used with `node server/index.js --config <file>`.
 
-Options (all optional, defaults shown in `config.example.json`). Keys
+Options (optional unless stated, defaults shown in `config.example.json`). Keys
 starting with `//` are comments, ignored (e.g. `"// note": "text"`).
 
 | Option | Meaning |
 |---|---|
 | `host`, `port` | Address of the server. Default `127.0.0.1:3000`. There is no authentication: keep it on localhost. |
-| `baseUrl` | Base URL of the endpoint, ending with `/v1/` or equivalent. |
-| `apiKeyFile` | File containing the API key; `""` or `null` for no key (mock, local servers). |
-| `defaultModel` | Model of the first conversation. |
-| `extraBody` | Fields added to every request body (e.g. `{"provider": {"sort": "price"}}`). |
-| `extraHeaders` | Headers added to every request. |
+| `providers` | List of providers, see [Providers](#providers). Required. |
+| `defaultModel` | Model of the first conversation: `{"provider": "<name>", "model": "<model id>"}`. Required. |
 | `messagesPerPage`, `conversationsPerPage`, `modelsPerPage` | Pagination sizes. |
 | `modelsRefreshHours` | How long the `/models` list is cached. |
 | `stream` | Stream answers from the provider (default `true`; the browser gets the whole answer at once unless `streamToBrowser`). `false` = one plain JSON response, for a provider that does not stream well. |
-| `streamUsage` | Ask for the token usage at the end of a stream (`stream_options.include_usage`, needed by OpenAI and Groq). `false` for a server refusing it. |
 | `requestTimeoutSeconds` | When streaming: longest time without receiving anything (the first data included: a local model may read a long prompt for minutes). Without streaming: time limit of one answer. |
 | `maxRequestSeconds` | When streaming: time limit of one whole answer (`0` = none; default 3600). |
 | `keepPartialAnswer` | When a streamed answer is stopped or fails after part of it arrived: `false` (default) drops it and puts your message back in the field; `true` keeps the part received, marked "Incomplete answer" (sent back to the model as plain text). |
@@ -223,14 +223,11 @@ starting with `//` are comments, ignored (e.g. `"// note": "text"`).
 | `showReasoning` | Show the model's reasoning when returned. |
 | `focusOnAnswer` | Move the focus to a new answer: `always`, `auto` (unless you are typing or in a dialog), `never`. |
 | `titleWords` | Number of words of a conversation title (first words of the first message, or at most that many words asked from the title model). |
-| `titleModel` | Model that writes the conversation titles (default `null`: the title stays the first words of the first message). Same endpoint and key as the chat. Choose a small, cheap model without reasoning, or turn its reasoning off with `titleExtraBody` (a reasoning model may spend all its tokens thinking and return no title). Examples on OpenRouter: free `nvidia/nemotron-3.5-lightning:free` (tested; reasoning off) or `google/gemma-4-31b-it:free` (often rate-limited); paid `mistralai/ministral-8b-2512`, `google/gemini-2.5-flash-lite`, `openai/gpt-4.1-nano`, `mistralai/mistral-small-3.2-24b-instruct` (a fraction of a cent per title). |
+| `titleModel` | Model that writes the conversation titles, as `{"provider": …, "model": …}` (default `null`: the title stays the first words of the first message). Choose a small, cheap model without reasoning, or turn its reasoning off with `titleExtraBody` (a reasoning model may spend all its tokens thinking and return no title). Examples on OpenRouter: free `nvidia/nemotron-3.5-lightning:free` (tested; reasoning off) or `google/gemma-4-31b-it:free` (often rate-limited); paid `mistralai/ministral-8b-2512`, `google/gemini-2.5-flash-lite`, `openai/gpt-4.1-nano`, `mistralai/mistral-small-3.2-24b-instruct` (a fraction of a cent per title). |
 | `titleMaxTokens` | Maximum output tokens of a title request (60). |
-| `titleExtraBody` | Fields added to the title requests, over `extraBody` (e.g. `{"reasoning": {"enabled": false}}`). |
+| `titleExtraBody` | Fields added to the title requests, over the provider's `extraBody` (e.g. `{"reasoning": {"enabled": false}}`). |
 | `titleSystemPrompt` | Instruction sent to the title model; `null` (default) = the built-in one (in `server/titles.js`: the first message is given between `<message>` tags, an explicit title request in it is followed). `{words}` is replaced by `titleWords`. |
 | `numberLocale` | Number format (e.g. `"de-CH"`); default: the browser's language. |
-| `sessionIdField` | Field carrying the conversation id for prompt caching (`session_id`); `null` to not send it. |
-| `assistantMessages` | `raw`: previous answers are re-sent as returned; `standard`: only role, content, name and tool calls. |
-| `maxTokensField` | `max_tokens` or `max_completion_tokens`. |
 | `maxSystemPromptLength` | Maximum length of a system prompt, in characters (100000). |
 | `maxMessageLength` | Maximum length of a user message, in characters (200000). |
 | `maxTitleLength` | Maximum length of a conversation title, in characters (200, at most 1000). |
@@ -247,11 +244,53 @@ starting with `//` are comments, ignored (e.g. `"// note": "text"`).
 | `maxToolRounds` | Maximum requests for one answer when the model calls tools (default 10); the last one asks for a text answer. |
 | `maxToolReadChars` | Characters returned by one `read_file` call (default 50,000); the model reads longer files in parts. |
 | `maxSearchResults` | Matching lines returned by one `search_files` call (default 50); also the matches of one `search_conversations` call and the conversations per `list_conversations` page. |
-| `serverTools` | OpenRouter server tools (web access, date): `"auto"` (default: on when `baseUrl` is on openrouter.ai), `true` or `false`. Without them no web access is offered. |
 | `webSearchEngine` | Web search engine: `null` (default: OpenRouter's choice, the model's native search or else Exa), `auto`, `native`, `exa`, `firecrawl`, `parallel`, `perplexity`. Prices differ (Parallel is the cheapest). |
 | `webSearchMaxResults` | Results per web search (default 5, at most 25). |
 | `webFetchEngine` | Engine reading web pages: `openrouter` (default, free), `auto`, `native`, `exa`, `firecrawl`, `parallel`, or `null` (OpenRouter's choice). |
 | `maxServerToolCalls` | Server tool calls allowed in one request (`max_tool_calls`, default 10, at most 30). |
+
+### Providers
+
+`providers` lists one or several OpenAI-compatible endpoints. The model
+choice shows the models of all of them together, with a filter by
+provider; each request goes to the provider of the chosen model.
+
+```json
+{
+  "providers": [
+    {
+      "name": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1/",
+      "apiKeyEnvVar": "OPENROUTER_API_KEY",
+      "apiKeyFile": "openrouter.key"
+    },
+    {
+      "name": "llama.cpp",
+      "baseUrl": "http://127.0.0.1:8080/v1/"
+    }
+  ],
+  "defaultModel": { "provider": "OpenRouter", "model": "openrouter/free" }
+}
+```
+
+| Provider option | Meaning |
+|---|---|
+| `name` | Name shown in the application, unique. Conversations refer to it: after renaming or removing a provider, its conversations ask you to choose another model. Conversations made before several providers existed use the first one. |
+| `baseUrl` | Base URL of the endpoint, ending with `/v1/` or equivalent. |
+| `apiKeyEnvVar` | Environment variable holding the API key. Used first when it is set. |
+| `apiKeyFile` | File containing the API key. |
+| `extraHeaders` | Headers added to every request. |
+| `extraBody` | Fields added to every request body (e.g. `{"provider": {"sort": "price"}}`). |
+| `streamUsage` | Ask for the token usage at the end of a stream (`stream_options.include_usage`, needed by OpenAI and Groq). `false` for a server refusing it. |
+| `sessionIdField` | Field carrying the conversation id for prompt caching (`session_id`); `null` to not send it. |
+| `assistantMessages` | `raw`: previous answers are re-sent as returned; `standard`: only role, content, name and tool calls (always the case for the answers of another provider). |
+| `maxTokensField` | `max_tokens` or `max_completion_tokens`. |
+| `serverTools` | OpenRouter server tools (web access, date): `"auto"` (default: on when `baseUrl` is on openrouter.ai), `true` or `false`. Without them no web access is offered. |
+
+Without `apiKeyEnvVar` and `apiKeyFile` (or with `""` / `null`), the
+provider is used without a key (local servers). When a key is configured
+but not found, the provider is ignored, with a warning in the console; the
+application starts as long as one provider is usable.
 
 ## Compatibility
 
@@ -260,13 +299,13 @@ not with `stream: false`), so most OpenAI-compatible endpoints should work. Feat
 that depend on the provider:
 
 - **OpenRouter**: tested, all features. The defaults are for OpenRouter.
-- **Groq**: tested (free tier) with these settings:
+- **Groq**: tested (free tier) with this provider:
 
   ```json
   {
+    "name": "Groq",
     "baseUrl": "https://api.groq.com/openai/v1/",
     "apiKeyFile": "groq.key",
-    "defaultModel": "openai/gpt-oss-120b",
     "sessionIdField": null
   }
   ```

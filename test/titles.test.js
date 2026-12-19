@@ -18,7 +18,7 @@ import { createI18n } from '../server/i18n.js';
 import {
   cleanTitle, titleSourceText, titleInstruction, addTitleUsage, DEFAULT_TITLE_INSTRUCTION, TITLE_SOURCE_MAX_LENGTH,
 } from '../server/titles.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const NL = String.fromCharCode(10);
 const LQ = String.fromCharCode(0xAB);
@@ -90,14 +90,14 @@ const apps = [];
 /** App (HTTP + ws) with its chat; events: notifications (kept in order). */
 async function startApp(extra = {}) {
   const { storage } = await tempStorage();
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: { provider: { sort: 'price' } }, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto', stream: false,
     titleModel: 'paid/title-model', titleMaxTokens: 60, titleExtraBody: { reasoning: { enabled: false } },
     ...extra,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 5000 });
   const events = [];

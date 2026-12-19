@@ -15,7 +15,7 @@ import { createChat } from '../server/chat.js';
 import { conversationTotals } from '../server/totals.js';
 import { displayCount } from '../server/views/messages.js';
 import { DEFAULT_WORKSPACE } from '../server/workspace.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 let mock;
 const mockLog = [];
@@ -26,21 +26,21 @@ const modelOf = (id) => (id === 'mock/no-tools'
   ? { id, name: id, tools: false, supportedParameters: ['temperature'] }
   : { id, name: id, tools: true, supportedParameters: ['tools', 'temperature', 'max_tokens'] });
 const models = {
-  peek: modelOf,
-  get: async (id) => modelOf(id),
-  list: async () => [modelOf('openrouter/free'), modelOf('mock/no-tools')],
-  nameOf: (id) => id,
+  peek: ({ model }) => modelOf(model),
+  get: async ({ model }) => modelOf(model),
+  load: async () => ({ models: [modelOf('openrouter/free'), modelOf('mock/no-tools')], unavailable: [] }),
+  labelOf: ({ model }) => model,
 };
 
 async function startApp(extra = {}) {
   const { storage } = await tempStorage();
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto', stream: false, titleModel: null,
     ...extra,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 5000 });
   const events = [];

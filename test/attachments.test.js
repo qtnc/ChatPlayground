@@ -20,7 +20,7 @@ import {
 } from '../server/attachments.js';
 import { renderMessage } from '../server/views/messages.js';
 import { createI18n } from '../server/i18n.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'mock', 'fixtures');
 const sample = (name) => fs.readFileSync(path.join(FIXTURES, name));
@@ -203,8 +203,8 @@ const MAX_SIZE = 4000;
 
 // Models in memory: one text-only model, others unknown (all accepted).
 const models = {
-  peek: (id) => (id === 'mock/text-only' ? { id, name: 'Text only', inputModalities: ['text'] } : null),
-  nameOf: (id) => id,
+  peek: ({ model: id }) => (id === 'mock/text-only' ? { id, name: 'Text only', inputModalities: ['text'] } : null),
+  labelOf: ({ model }) => model,
   list: async () => [],
   get: async () => null,
 };
@@ -213,12 +213,12 @@ before(async () => {
   mock = createMockServer({ delay: 5, slow: 3000, verbose: true, log: (line) => logged.push(line) });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto', maxAttachmentSize: MAX_SIZE, maxAttachments: 3,
-  };
+  });
   jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 2000 });
   const chat = createChat({ config, storage, jobs, llm, models, notify: (...args) => wsApi?.publish(...args) });

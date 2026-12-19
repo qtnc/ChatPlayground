@@ -11,7 +11,7 @@ import { pcm16ToWav, extractGenerated } from '../server/generated.js';
 import { JobManager } from '../server/jobs.js';
 import { createChat, requestModalities } from '../server/chat.js';
 import { renderMessage } from '../server/views/messages.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 import { createI18n } from '../server/i18n.js';
 
 const LF = String.fromCharCode(10);
@@ -35,7 +35,7 @@ function lastMockBody() {
 }
 
 const userMsg = (content) => ({ role: 'user', content, date: '2026-11-30T10:00:00.000Z' });
-const configOf = (extra = {}) => ({ baseUrl, extraBody: {}, extraHeaders: {}, requestTimeoutSeconds: 300, ...extra });
+const configOf = (extra = {}) => testConfig({ baseUrl, extraBody: {}, extraHeaders: {}, requestTimeoutSeconds: 300, ...extra });
 
 /** Parse an SSE text into a result, fed in pieces of `size` characters. */
 function replay(sse, size) {
@@ -244,7 +244,7 @@ test('incomplete answers are re-sent as plain text', () => {
 /** createChat with the mock, collecting notifications. */
 async function chatWith(extra) {
   const { storage } = await tempStorage();
-  const config = { ...configOf(extra), defaultModel: 'openrouter/free', messagesPerPage: 20, titleWords: 3 };
+  const config = configOf({ ...extra, defaultModel: 'openrouter/free', messagesPerPage: 20, titleWords: 3 });
   const jobs = new JobManager();
   const pushed = [];
   const i18n = createI18n();

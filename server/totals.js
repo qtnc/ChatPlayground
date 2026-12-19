@@ -73,13 +73,15 @@ export function conversationTotals(messages, { contextLength = null, titleUsage 
     const cost = typeof message.cost === 'number' && Number.isFinite(message.cost) ? message.cost : u?.cost ?? null;
     if (cost === null) totals.costUnknown++;
     else totals.cost = (totals.cost ?? 0) + cost;
-    if (typeof message.model === 'string' && message.model && !answerModels.has(message.model)) {
-      answerModels.add(message.model);
-      const entry = byModel.get(message.model);
+    // "id, provider": the same model id may come from several providers.
+    const model = message.providerName && message.model ? `${message.model}, ${message.providerName}` : message.model;
+    if (typeof model === 'string' && model && !answerModels.has(model)) {
+      answerModels.add(model);
+      const entry = byModel.get(model);
       if (entry) entry.count++;
       else {
-        const created = { model: message.model, count: 1 };
-        byModel.set(message.model, created);
+        const created = { model, count: 1 };
+        byModel.set(model, created);
         totals.models.push(created);
       }
     }
@@ -102,12 +104,12 @@ export function conversationTotals(messages, { contextLength = null, titleUsage 
  * uses it), else the one of the model that gave the last answer (e.g. the
  * model actually chosen by a router).
  * @param {object} conversation
- * @param {{peek(id): object|null}|null} models
+ * @param {{peek(ref): object|null}|null} models
  */
 export function contextLengthFor(conversation, models) {
   if (!models) return null;
-  const selected = models.peek(conversation?.settings?.model)?.contextLength ?? null;
+  const selected = models.peek(conversation?.settings)?.contextLength ?? null;
   if (selected) return selected;
-  const lastModel = [...(conversation?.messages ?? [])].reverse().find((m) => m.role === 'assistant' && m.model)?.model;
-  return lastModel ? models.peek(lastModel)?.contextLength ?? null : null;
+  const lastModel = [...(conversation?.messages ?? [])].reverse().find((m) => m.role === 'assistant' && m.model);
+  return lastModel ? models.peek({ provider: lastModel.providerName, model: lastModel.model })?.contextLength ?? null : null;
 }

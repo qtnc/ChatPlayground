@@ -22,7 +22,7 @@ import { setupWebSocket } from '../server/ws.js';
 import { JobManager } from '../server/jobs.js';
 import { createLlmClient } from '../server/llm.js';
 import { createChat } from '../server/chat.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const fixture = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'mock', 'fixtures', 'models.json'), 'utf8'));
 const byId = new Map(normalizeModels(fixture).map((m) => [m.id, m]));
@@ -156,12 +156,12 @@ before(async () => {
   mock = createMockServer({ delay: 5, verbose: true, log: (line) => logged.push(line) });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  const config = {
+  const config = testConfig({
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
     titleWords: 3, focusOnAnswer: 'auto', modelsRefreshHours: 24,
-  };
+  });
   const jobs = new JobManager();
   const llm = createLlmClient({ config, getApiKey: () => null, timeoutMs: 5000 });
   const models = createModels({ config, storage });
@@ -261,7 +261,7 @@ test('saving: stored per conversation and as last settings, pushed, errors retur
   assert.equal(r.data.ok, true);
   assert.equal(r.data.summary, 'température 0,4, tokens max 512, raisonnement faible');
   const stored = (await storage.getConversation(c.id)).settings;
-  assert.deepEqual(stored, { model: '~deepseek/deepseek-pro-latest', temperature: 0.4, maxTokens: 512, reasoningEffort: 'low', workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
+  assert.deepEqual(stored, { provider: 'Mock', model: '~deepseek/deepseek-pro-latest', temperature: 0.4, maxTokens: 512, reasoningEffort: 'low', workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
   assert.deepEqual(await storage.getLastSettings(), { ...stored, systemPromptId: null }, 'with the system prompt in effect');
   const msg = await pushed;
   assert.equal(msg.parametersSummary, 'temperature 0.4, max tokens 512, reasoning low', 'pushed in the socket language');
@@ -278,7 +278,7 @@ test('saving: stored per conversation and as last settings, pushed, errors retur
   const plain = await request('POST', `/c/${c.id}/parameters`, { body: { temperature: '', maxTokens: '', reasoningEffort: '', return: `/c/${c.id}` } });
   assert.equal(plain.status, 303);
   assert.equal(plain.location, `/c/${c.id}`);
-  assert.deepEqual((await storage.getConversation(c.id)).settings, { model: '~deepseek/deepseek-pro-latest', temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
+  assert.deepEqual((await storage.getConversation(c.id)).settings, { provider: 'Mock', model: '~deepseek/deepseek-pro-latest', temperature: null, maxTokens: null, reasoningEffort: null, workspaceAccess: 'none', webAccess: false, conversationsAccess: false });
   const page = await request('POST', `/c/${c.id}/parameters`, { body: { temperature: 'x', return: '/' } });
   assert.equal(page.status, 400);
   assert.ok(page.body.includes('error-summary'));
@@ -295,7 +295,7 @@ test('sent upstream only when the model accepts them; new conversations inherit 
   assert.equal(sent.reasoning, undefined);
 
   // Switching to a model without temperature: kept in storage, not sent.
-  const switched = await request('POST', `/c/${c.id}/model`, { body: { model: 'openai/gpt-6.2-astra-pro' }, json: true });
+  const switched = await request('POST', `/c/${c.id}/model`, { body: { model: 'Mock/openai/gpt-6.2-astra-pro' }, json: true });
   assert.equal(switched.data.parametersSummary, 'max tokens 300');
   await request('POST', `/c/${c.id}/parameters`, { body: { maxTokens: '300', reasoningEffort: 'high' }, json: true });
   assert.equal((await sendAndWait(c.id, 'Again')).type, 'answer');

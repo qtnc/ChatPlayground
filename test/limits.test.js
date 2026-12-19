@@ -12,7 +12,7 @@ import { JobManager } from '../server/jobs.js';
 import { createLlmClient } from '../server/llm.js';
 import { createChat } from '../server/chat.js';
 import { DEFAULTS } from '../server/config.js';
-import { tempStorage } from './helpers.js';
+import { tempStorage, testConfig } from './helpers.js';
 
 const E_ACUTE = String.fromCharCode(233);
 const CRLF = String.fromCharCode(13, 10);
@@ -22,14 +22,14 @@ let wsApi;
 let storage;
 let base;
 
-const config = {
+const config = testConfig({
   baseUrl: 'http://127.0.0.1:9/v1/', // never reached: every send is refused
   defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
   requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
   titleWords: 8, focusOnAnswer: 'auto',
   maxSystemPromptLength: 60_000, maxMessageLength: 50, maxTitleLength: 20,
   maxAttachmentSize: 4000, maxAttachments: 3, maxAttachmentsTotalSize: 6000,
-};
+});
 
 before(async () => {
   ({ storage } = await tempStorage());

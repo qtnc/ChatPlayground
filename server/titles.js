@@ -5,6 +5,7 @@
 
 import { tokenPricing } from './models.js';
 import { normalizeUsage } from './llm.js';
+import { findProvider } from './providers.js';
 import { DEFAULTS } from './config.js';
 
 /** Characters of the first message sent to the title model. */
@@ -113,10 +114,12 @@ export class TitleError extends Error {
 
 /**
  * @param {object} deps {config, llm: {complete}, models: {peek}|null}
- * @returns {{enabled: boolean, model: string|null, generate(message, signal): Promise<{title, result}>}}
+ * @returns {{enabled: boolean, ref: {provider, model}|null, generate(message, signal): Promise<{title, result}>}}
  */
 export function createTitler({ config, llm, models = null }) {
-  const model = typeof config.titleModel === 'string' && config.titleModel.trim() ? config.titleModel.trim() : null;
+  // Off without a title model, or when its provider was ignored at startup.
+  const provider = config.titleModel ? findProvider(config, config.titleModel.provider) : null;
+  const ref = provider ? { provider: provider.name, model: config.titleModel.model } : null;
   const maxTitleLength = config.maxTitleLength ?? DEFAULTS.maxTitleLength;
   const maxLength = Math.min(AUTO_TITLE_MAX_LENGTH, maxTitleLength);
 
@@ -131,13 +134,13 @@ export function createTitler({ config, llm, models = null }) {
     const source = titleSourceText(message);
     if (!source) throw new TitleError('empty', 'No text to make a title from');
     const request = {
-      model,
+      ...ref,
       messages: [{ role: 'user', content: source }],
       systemPrompt: titleInstruction(config),
       settings: { maxTokens: config.titleMaxTokens ?? DEFAULTS.titleMaxTokens },
       sessionId: null,
-      pricing: tokenPricing(models?.peek(model) ?? null),
-      extraBody: { ...(config.extraBody ?? {}), ...(config.titleExtraBody ?? {}) },
+      pricing: tokenPricing(models?.peek(ref) ?? null),
+      extraBody: { ...(provider.extraBody ?? {}), ...(config.titleExtraBody ?? {}) },
       stream: false,
     };
     let result;
@@ -155,5 +158,5 @@ export function createTitler({ config, llm, models = null }) {
     return { title, result };
   }
 
-  return { enabled: model !== null, model, generate };
+  return { enabled: ref !== null, ref, generate };
 }

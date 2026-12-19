@@ -925,7 +925,7 @@
         const key = {
           busy: 'busy', too_long: 'tooLong', not_found: 'conversationNotFound', disconnected: 'notConnected',
           too_many_attachments: 'attachmentTooMany', attachment_not_found: 'attachmentNotFound', unsupported_attachment: 'attachmentsUnsupported',
-          attachments_too_large: 'attachmentsTooLarge',
+          attachments_too_large: 'attachmentsTooLarge', provider_unavailable: 'providerUnavailable',
         }[err.code] ?? 'sendFailed';
         // Refused by the server although accepted here (models list changed).
         const names = attachmentsUi?.names(files).join(', ') ?? '';
@@ -1680,7 +1680,7 @@
     let shown = { page: 1, pageCount: 1 }; // last page displayed
     let page = 1; // last page asked for
 
-    // Filters and sort (check boxes in, out; radio buttons sort), applied
+    // Filters and sort (check boxes provider, in, out; radio buttons sort), applied
     // at once; the <details> summary names the current state.
     const filtersBox = dialog.querySelector('.model-filters');
     const checkedValues = (name) => [...dialog.querySelectorAll(`.model-filters input[name="${name}"]:checked`)].map((i) => i.value);
@@ -1689,7 +1689,7 @@
     function updateFiltersSummary() {
       const summary = filtersBox?.querySelector('summary');
       if (!summary) return;
-      const n = checkedValues('in').length + checkedValues('out').length;
+      const n = checkedValues('provider').length + checkedValues('in').length + checkedValues('out').length;
       const sort = t({ price: 'modelSortPrice', 'price-desc': 'modelSortPriceDesc' }[currentSort()] ?? 'modelSortName');
       const key = n === 0 ? 'modelFiltersNone' : n === 1 ? 'modelFiltersOne' : 'modelFiltersOther';
       summary.textContent = t('modelFilters', { state: t(key, { n, sort }) });
@@ -1721,6 +1721,9 @@
         if (hadFocus) filter.focus();
         return;
       }
+      current.querySelector('.model-notice')?.remove();
+      const notice = fresh.querySelector('.model-notice');
+      if (notice) current.prepend(notice);
       navs.forEach((nav, i) => updateNav(nav, freshNavs[i]));
       current.querySelector('.model-list').replaceWith(fresh.querySelector('.model-list'));
       // The bottom nav moves with the length of the list.
@@ -1728,7 +1731,7 @@
     }
 
     /** Ask for a page of the list with the current filters. */
-    async function load(target, { paging = false } = {}) {
+    async function load(target, { paging = false, opening = false } = {}) {
       clearTimeout(filterTimer);
       filterTimer = null;
       page = target;
@@ -1739,17 +1742,19 @@
         url.searchParams.set('page', String(target));
         url.searchParams.set('sort', currentSort());
         if (filter.value.trim()) url.searchParams.set('q', filter.value.trim());
-        for (const name of ['in', 'out']) for (const value of checkedValues(name)) url.searchParams.append(name, value);
+        for (const name of ['provider', 'in', 'out']) for (const value of checkedValues(name)) url.searchParams.append(name, value);
         const response = await fetch(url, { headers: { Accept: 'text/html' } });
         if (!response.ok) throw new Error(String(response.status));
         const template = document.createElement('template');
         template.innerHTML = await response.text();
         if (id !== loadId) return;
         const fresh = template.content.querySelector('.model-results');
+        // Read once, with the count, when the dialog opens.
+        const notice = opening ? fresh.querySelector('.model-notice')?.textContent ?? '' : '';
         showResults(fresh);
         shown = { page: Number(fresh.dataset.page), pageCount: Number(fresh.dataset.pageCount) };
         page = shown.page;
-        count.textContent = paging ? fresh.dataset.pageStatus : fresh.dataset.status;
+        count.textContent = paging ? fresh.dataset.pageStatus : [fresh.dataset.status, notice].filter(Boolean).join('. ');
       } catch {
         if (id !== loadId) return;
         page = shown.page;
@@ -1775,7 +1780,7 @@
       count.textContent = t('loading');
       dialog.showModal();
       filter.focus();
-      load(1);
+      load(1, { opening: true });
     }
 
     // While typing, the list is asked for once the typing pauses.
