@@ -13,7 +13,8 @@ import { isValidId } from './storage/index.js';
 import { modelLine, modelFragment, modelPageBody } from './views/models.js';
 import { parseModelFilters, filterModels } from './models.js';
 import { parametersLine, parametersForm, parametersPageBody, parametersSummary } from './views/parameters.js';
-import { parseParametersForm } from './parameters.js';
+import { parseParametersForm, effectiveSettings } from './parameters.js';
+import { exportConversation, exportFileName } from './export.js';
 import { findProvider, modelRef, parseModelKey, providerNames } from './providers.js';
 import { html } from './views/html.js';
 import {
@@ -262,6 +263,27 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       const value = typeof req.body?.title === 'string' ? req.body.title : '';
       await sendRenamePage(req, res, 400, { conversation, value, error: req.t(RENAME_ERRORS[err.code] ?? 'rename.invalid', { max: formatNumber(req, maxTitleLength) }), returnUrl });
     }
+  });
+
+  // Export as a Markdown file (download link, with or without JavaScript).
+  router.get('/c/:id/export', async (req, res) => {
+    const conversation = await findConversation(req.params.id);
+    if (!conversation) return sendNotFound(req, res, 'conversation');
+    const title = conversationTitle(req, conversation);
+    const ref = modelRef(config, conversation.settings);
+    const text = exportConversation(conversation, {
+      title,
+      ref,
+      settings: effectiveSettings(conversation.settings, models.peek(ref), featuresOf(ref)),
+      totals: conversationTotals(conversation.messages, { contextLength: contextLengthFor(conversation, models), titleUsage: conversation.titleUsage }),
+    });
+    res.set({
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeFileName(exportFileName(title))}`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    });
+    res.send(text);
   });
 
   // ---- Generated title ("Generate a title" in the conversation options,

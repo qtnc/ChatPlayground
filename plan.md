@@ -71,6 +71,9 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   filter (JAWS) done; one real message to each provider pending.
   **Next**: step 28 (workspace links and saving; to detail with the user
   first).
+- **Step 32 implemented** (export a conversation as Markdown,
+  2026-12-19): tests and browser check (mock) done; user test pending.
+  **Next**: still step 28.
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -1171,6 +1174,11 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 - 2026-12-19 — Step 30 done: user test of the pagination with JAWS fine.
   Step 31: provider filter tested by the user with JAWS, fine too.
 
+- 2026-12-19 — Step 32 (Markdown export) added at the user's request and
+  implemented. New `server/export.js` (`exportConversation`,
+  `shiftHeadings`, `exportFileName`), route `GET /c/<id>/export`, link
+  in the conversation options. 269 tests (`test/export.test.js`).
+
 ## 0. Architecture overview
 
 - **Server**: Node.js (>= 22, currently v24), ES modules, `express` for HTTP
@@ -1240,6 +1248,7 @@ server/
   chat.js             send / answer / stop / error logic, shared by routes and ws
   models.js           /models fetch, raw JSON cache, periodic refresh, normalisation
   markdown.js         markdown-it instance with heading shift
+  export.js           conversation -> Markdown file (YAML front matter)
   attachments.js      file kinds, request content parts, size / kind texts
   storage/
     index.js          storage interface
@@ -2456,6 +2465,29 @@ Implemented 2026-12-19. User decisions (2026-12-19):
 the right one with its own key and options; same id at two providers,
 missing key, no key, failed list and removed provider are tested; both
 real lists load with the user's config.json.
+
+### Step 32 — Export a conversation as Markdown
+
+Implemented 2026-12-19 (user request): download a whole conversation as
+a Markdown file with YAML metadata.
+- [x] YAML front matter between `---` lines: title, id, dates, time zone,
+      provider, model, models used, system prompt name, generation
+      parameters, message count, totalCost, tokens, contextSize. Unknown
+      values left out.
+- [x] `# System prompt`, then `# User, 2026-12-19 14:00:00` /
+      `# Assistant, …`, one per displayed message (display groups), server
+      time zone, always in English (user decision).
+- [x] Headings inside the texts shifted one level (user decision), code
+      blocks untouched.
+- [x] Attachments, generated files and sources listed by name; reasoning
+      and tool actions left out (user decision).
+- [x] "Export (Markdown)" link in the conversation options, plain download
+      link (works without JavaScript), file name from the title.
+- [-] Import: dropped (user decision). An exported file can be attached to
+      a new conversation to continue from it.
+
+**Done when**: tests pass; with the mock, the link downloads a complete
+file. User test (JAWS).
 
 ### On-demand accessibility checks (run only when the user asks)
 

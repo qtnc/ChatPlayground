@@ -52,7 +52,8 @@ export function conversationOptionsLabel(ctx, conversation) {
  * One item of the conversation list: link "title, date of the last message"
  * (the comma is only heard: the date is on its own line visually), then a
  * collapsed <details> "Options for «title»" holding a list of links: open,
- * rename, generate a title (only with a title model), delete. Rename and
+ * rename, generate a title (only with a title model), export (a plain
+ * download link), delete. Rename and
  * delete lead to real pages (form, confirmation) without JavaScript;
  * app.js opens modal dialogs instead. "Generate a title" leads to a
  * confirmation page; app.js posts it at once.
@@ -77,7 +78,8 @@ export function sidebarItem(ctx, c, { current = false, cpage = 1, returnUrl = '/
 <li><a href="${href}">${ctx.t('sidebar.open')}</a></li>
 <li><a class="rename-link" href="${buildUrl(`/c/${c.id}/rename`, { return: returnUrl })}">${ctx.t('sidebar.rename')}</a></li>
 ${canGenerateTitle ? html`<li><a class="title-link" href="${buildUrl(`/c/${c.id}/title`, { return: returnUrl })}">${ctx.t('sidebar.generateTitle')}</a></li>
-` : ''}<li><a class="delete-link" href="${buildUrl(`/c/${c.id}/delete`, { return: returnUrl })}">${ctx.t('sidebar.delete')}</a></li>
+` : ''}<li><a class="export-link" href="/c/${c.id}/export">${ctx.t('sidebar.export')}</a></li>
+<li><a class="delete-link" href="${buildUrl(`/c/${c.id}/delete`, { return: returnUrl })}">${ctx.t('sidebar.delete')}</a></li>
 </ul>
 </details>
 </li>

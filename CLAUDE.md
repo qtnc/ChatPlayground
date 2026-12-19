@@ -417,6 +417,12 @@ accessibility checks". Run them only when the user asks.
   through `chat.rename`: titleSource user). Accesses handled as one
   object (`accessOf` / `normalizeAccess` in tools.js); `features =
   {serverTools}` passed to the parameters functions.
+- Markdown export (step 32, `server/export.js`, `GET /c/<id>/export`):
+  format always in English; YAML front matter, then one H1 per displayed
+  message ("User, 2026-12-19 14:00:00", server time zone); headings inside
+  texts shifted +1 (markdown-it tokens, never a plain regex: code blocks
+  stay untouched). Files and sources by name only; no reasoning, no tool
+  actions. No import (user decision).
 - Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
   `maxMessageLength`, `maxTitleLength` (characters),
   `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`

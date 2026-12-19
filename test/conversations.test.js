@@ -90,7 +90,7 @@ async function subscriber(conversationId, lang = 'en') {
   return { ws, next, pushed };
 }
 
-test('sidebar items carry their options (three links) and the page has the dialogs', async () => {
+test('sidebar items carry their options (four links) and the page has the dialogs', async () => {
   const a = await makeConversation('First <one>');
   const b = await makeConversation('Second');
   const { body } = await request('GET', `/c/${a.id}`);
@@ -100,6 +100,7 @@ test('sidebar items carry their options (three links) and the page has the dialo
     assert.ok(body.includes(`<ul class="conversation-actions">
 <li><a href="/c/${c.id}">Open</a></li>
 <li><a class="rename-link" href="/c/${c.id}/rename?return=${back}">Rename</a></li>
+<li><a class="export-link" href="/c/${c.id}/export">Export (Markdown)</a></li>
 <li><a class="delete-link" href="/c/${c.id}/delete?return=${back}">Delete</a></li>
 </ul>`), 'links return to the current page');
   }

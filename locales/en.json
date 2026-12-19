@@ -12,6 +12,7 @@
   "sidebar.open": "Open",
   "sidebar.rename": "Rename",
   "sidebar.generateTitle": "Generate a title",
+  "sidebar.export": "Export (Markdown)",
   "sidebar.delete": "Delete",
   "conversation.new": "New conversation",
   "conversation.untitled": "Untitled conversation",

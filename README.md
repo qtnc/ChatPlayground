@@ -41,6 +41,10 @@ everyone.
   copies the conversation up to that message into a new one. Branching
   from one of your own messages puts its text back in the prompt field
   of the branch: the way to edit a message and resend it.
+- Export: "Export (Markdown)" in the conversation options downloads the
+  whole conversation as a Markdown file, with its metadata (model, cost,
+  tokens, dates…) as YAML front matter. Attached files are listed by
+  name; the reasoning and the tool actions are left out.
 - Code blocks are collapsible sections naming their language, file name
   and line count (open when short: 20 lines by default), with syntax
   highlighting and buttons to copy or download the code. Ask the model to
