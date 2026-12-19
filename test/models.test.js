@@ -219,12 +219,13 @@ let server;
 let wsApi;
 let storage;
 let base;
+let config;
 
 before(async () => {
   mock = createMockServer({ delay: 5 });
   await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
   ({ storage } = await tempStorage());
-  const config = {
+  config = {
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1/`,
     defaultModel: 'openrouter/free', extraBody: {}, extraHeaders: {},
     requestTimeoutSeconds: 300, messagesPerPage: 20, conversationsPerPage: 25,
@@ -294,7 +295,8 @@ test('model page (without JavaScript) and dialog fragment', async () => {
   assert.equal((page.body.match(/class="model-item/g) ?? []).length, 9);
 
   const fragment = await request('GET', `/c/${c.id}/model?fragment=1&return=%2F`);
-  assert.ok(fragment.body.startsWith('<form id="model-list-form"'), 'only the list');
+  assert.ok(fragment.body.startsWith('<div class="model-results" data-page="1" data-page-count="1" data-status="9 models" data-page-status="9 models">'), 'only the list');
+  assert.ok(!fragment.body.includes('<nav'), 'no pagination for one page');
   assert.ok(fragment.body.includes('<h2><button type="submit" name="model" value="openrouter/free"'), 'H2 in the dialog too (its title is the H1)');
   // Description (Markdown) and links when the /models entry has them.
   assert.ok(fragment.body.includes('<div class="model-description markdown"><p>The simplest way to get free inference.'));
@@ -304,10 +306,37 @@ test('model page (without JavaScript) and dialog fragment', async () => {
 
   assert.equal((await request('GET', `/c/${randomUUID()}/model`)).status, 404);
   assert.equal((await request('GET', '/model')).status, 200);
+});
 
-  // Data for the dialog's filters and sort (app.js).
-  assert.match(fragment.body, /<div class="model-item" data-search="[^"]*" data-input="audio,file,image,text,video" data-output="text,tools" data-price="18" data-order="2">/);
-  assert.match(fragment.body, /data-input="text,image" data-output="text" data-price="8" data-order="5">/);
+test('model list pagination: page without JavaScript and dialog fragment', async () => {
+  config.modelsPerPage = 4;
+  try {
+    const idsOf = (body) => [...body.matchAll(/name="model" value="([^"]+)"/g)].map((m) => m[1]);
+    const pages = [];
+    for (const n of [1, 2, 3]) pages.push((await request('GET', `/model?return=%2F&page=${n}`)).body);
+    assert.deepEqual(pages.map((b) => idsOf(b).length), [4, 4, 1]);
+    assert.deepEqual(pages.flatMap(idsOf), normalizeModels(mockFixture).map((m) => m.id), 'every model once, in order');
+    assert.match(pages[1], /<p class="model-count">9 models, page 2 of 3<\/p>/);
+    assert.ok(pages[1].includes('aria-label="Model pages, top"') && pages[1].includes('aria-label="Model pages, bottom"'));
+    assert.ok(pages[0].includes('<span class="pagination-current">Previous page</span>'), 'plain text without JavaScript');
+    assert.equal(idsOf((await request('GET', '/model?page=99')).body).length, 1, 'clamped to the last page');
+
+    // Filters apply to the whole list and are kept by the page links.
+    const filtered = (await request('GET', '/model?return=%2F&in=image&in=text&out=tools&sort=price-desc')).body;
+    assert.match(filtered, /<p class="model-count">6 models, page 1 of 2<\/p>/);
+    assert.ok(filtered.includes('href="/model?return=%2F&amp;in=text&amp;in=image&amp;out=tools&amp;sort=price-desc&amp;page=2"')
+      || filtered.includes('href="/model?return=%2F&amp;in=image&amp;in=text&amp;out=tools&amp;sort=price-desc&amp;page=2"'));
+
+    // Dialog: texts to announce; unavailable commands stay focusable links.
+    const last = (await request('GET', '/model?fragment=1&return=%2F&page=3', { lang: 'fr' })).body;
+    assert.ok(last.startsWith('<div class="model-results" data-page="3" data-page-count="3" data-status="9 modèles, page 3 sur 3" data-page-status="Page 3 sur 3, 9 modèles">'));
+    assert.ok(last.includes('<a data-move="next" role="link" aria-disabled="true" tabindex="-1">Page suivante</a>'));
+    assert.match(last, /<a data-move="previous" href="[^"]*page=2">Page précédente<\/a>/);
+    const none = (await request('GET', '/model?fragment=1&q=zzz')).body;
+    assert.ok(none.includes('data-status="No model matches"') && none.includes('<p class="model-list-empty">No model matches</p>'));
+  } finally {
+    delete config.modelsPerPage;
+  }
 });
 
 test('model filters and sort: helpers, page form without JavaScript', async () => {

@@ -62,8 +62,12 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
 - **Requests between steps 27 and 28 done** (2026-12-02): aria-current
   fix on the Files page, "New conversation with this file", model list
   filters and sort.
-  **Next**: step 28 (workspace links and saving; to detail with the
-  user first).
+- **Steps 30 and 31 added and placed before step 28** (user request,
+  2026-12-19): model list pagination, then several providers.
+- **Step 30 implemented** (model list pagination, 2026-12-19): tests and
+  browser check (mock) done; user test (JAWS) pending.
+  **Next**: step 31 (several providers, decisions taken), then step 28
+  (workspace links and saving; to detail with the user first).
 - Step 17 done: provider compatibility options (Groq tested), README,
   LICENSE (AGPL-3.0-or-later).
 - Steps 1–15 done: server skeleton, config loader, WebSocket ping/pong,
@@ -1137,6 +1141,17 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   audio); Groq's "transcription" (Whisper) and "speech" (Orpheus) models
   stay out (not Chat Completions). "Text" added to the "Produces"
   filters. The mock's `mock/image-only` model is now listed. 257 tests.
+- 2026-12-19 — Steps 30 (model list pagination) and 31 (several
+  providers) discussed with the user and added. Step 30 implemented:
+  `modelsPerPage` (25; 4 in `config.mock.json`), query `q`, `in`,
+  `out`, `sort`, `page` handled by the server for both the page and the
+  dialog fragment (`modelFragment()`: `<div class="model-results">` with
+  `data-page`, `data-page-count`, `data-status`, `data-page-status`).
+  The client-side filter and sort code and the items' data attributes are
+  gone. `renderPagination({inPlace: true})`: commands are always `<a
+  data-move>`; app.js updates the navs in place. `buildUrl` accepts
+  arrays. Quick repeated presses add up (relative to the last page asked
+  for). 258 tests. Browser check (mock) done.
 
 ## 0. Architecture overview
 
@@ -2393,6 +2408,57 @@ instructions in a visible, editable workspace file (e.g.
 conversations grouped by project (folders) or a project chosen per
 conversation. Step 25 keeps the workspace storage ready for this (a
 workspace id, "default" for now), so no data migration is needed.
+
+### Step 30 — Model list pagination (before step 28)
+
+Why: about 440 models on OpenRouter, 440 KB of HTML and 7,500 elements
+loaded each time the dialog opens. User decisions (2026-12-19).
+- [x] Config `modelsPerPage` (default 25). Filters, sort and pages are
+      applied by the server for the dialog and for the page without
+      JavaScript (one implementation; no more client-side filtering).
+- [x] Same pagination nav as the messages, above and below the list.
+      A filter or sort change goes back to page 1; focus does not move,
+      count announced by the dialog status after a typing pause.
+- [x] Changing page keeps the focus on the command used (so that Next /
+      Previous can be repeated quickly); the page is announced by the
+      dialog status. On the first / last page the command stays in place
+      and focusable, marked unavailable, so the focus is never lost.
+- [x] Tests, locales, README, mock config with a small page size.
+
+**Done when**: with the mock, the dialog and the page show one page at a
+time, filters apply to the whole list, repeated Next keeps the focus,
+also at the last page; tests pass. User test (JAWS).
+
+### Step 31 — Several providers (after step 30, before step 28)
+
+User decisions (2026-12-19):
+- Config `providers`: list of `{name, baseUrl, apiKeyFile, apiKeyEnvVar,
+  extraHeaders, extraBody, sessionIdField, assistantMessages,
+  maxTokensField, streamUsage, serverTools}`; everything else stays
+  global. `defaultModel` / `titleModel` = `{provider, model}`. No
+  backward compatibility with the old format: refused with a clear
+  message; all existing config files are updated (`config.json` with
+  OpenRouter and Groq, example, mock, Groq, mock-alt).
+- Key: `apiKeyEnvVar` wins when the variable is set, else `apiKeyFile`.
+  Neither configured = provider without a key (e.g. llama.cpp), used
+  normally. Configured but not found = provider ignored with a console
+  warning; startup fails only when no provider is usable.
+- The name identifies the provider (unique). Model ids exist at several
+  providers: conversations store provider + model. A provider renamed or
+  removed = clear error asking to choose another model, never a silent
+  switch. Old conversations without a provider use the first one.
+- List = all providers together; one whose list cannot be loaded does
+  not hide the others (notice). Filter "Provider" (check boxes, OR; none
+  checked = all).
+- The provider is always shown: model details, link near the prompt
+  ("Model: GPT OSS 120B (Groq)"), message details.
+- Answers of another provider are re-sent in `standard` form. Web access
+  offered only for a provider with server tools.
+
+**Done when**: with two mock providers, requests (chat and titles) go to
+the right one with its own key and options; same id at two providers,
+missing key, no key, failed list and removed provider are tested; both
+real lists load with the user's config.json.
 
 ### On-demand accessibility checks (run only when the user asks)
 

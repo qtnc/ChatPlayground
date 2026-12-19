@@ -209,7 +209,7 @@ starting with `//` are comments, ignored (e.g. `"// note": "text"`).
 | `defaultModel` | Model of the first conversation. |
 | `extraBody` | Fields added to every request body (e.g. `{"provider": {"sort": "price"}}`). |
 | `extraHeaders` | Headers added to every request. |
-| `messagesPerPage`, `conversationsPerPage` | Pagination sizes. |
+| `messagesPerPage`, `conversationsPerPage`, `modelsPerPage` | Pagination sizes. |
 | `modelsRefreshHours` | How long the `/models` list is cached. |
 | `stream` | Stream answers from the provider (default `true`; the browser gets the whole answer at once unless `streamToBrowser`). `false` = one plain JSON response, for a provider that does not stream well. |
 | `streamUsage` | Ask for the token usage at the end of a stream (`stream_options.include_usage`, needed by OpenAI and Groq). `false` for a server refusing it. |

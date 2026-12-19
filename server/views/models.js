@@ -7,8 +7,8 @@
 import { html, raw } from './html.js';
 import { formatCost, formatNumber } from './messages.js';
 import { renderMarkdown } from '../markdown.js';
-import { MODEL_INPUT_FILTERS, MODEL_OUTPUT_FILTERS, MODEL_SORTS, modelPrice } from '../models.js';
-import { buildUrl } from './pagination.js';
+import { MODEL_INPUT_FILTERS, MODEL_OUTPUT_FILTERS, MODEL_SORTS } from '../models.js';
+import { buildUrl, renderPagination } from './pagination.js';
 
 const KNOWN_MODALITIES = new Set(['text', 'image', 'audio', 'video', 'file']);
 
@@ -71,14 +71,10 @@ export function modelList(ctx, { models, currentId, action, returnUrl, emptyText
   if (!models.length) return html`<p class="model-list-empty">${emptyText ?? ctx.t('model.unavailable')}</p>`;
   return html`<form id="model-list-form" class="model-list" method="post" action="${action}">
 <input type="hidden" name="return" value="${returnUrl}">
-${models.map((m, i) => {
+${models.map((m) => {
     const current = m.id === currentId;
     const links = modelLinks(ctx, m);
-    // Data for the filters and sort of the dialog (app.js): capabilities,
-    // price (empty = unknown) and the position in the name order.
-    const price = modelPrice(m);
-    const output = [...m.outputModalities, ...(m.tools ? ['tools'] : [])];
-    return html`<div class="model-item${current ? ' is-current' : ''}" data-search="${`${m.name} ${m.id}`.toLowerCase()}" data-input="${m.inputModalities.join(',')}" data-output="${output.join(',')}" data-price="${price === null ? '' : String(price)}" data-order="${i}">
+    return html`<div class="model-item${current ? ' is-current' : ''}">
 <h2><button type="submit" name="model" value="${m.id}" class="model-select">${m.name}</button>${current ? html` <span class="model-current">${ctx.t('model.currentTag')}</span>` : ''}</h2>
 ${m.description ? html`<div class="model-description markdown">${raw(renderMarkdown(m.description))}</div>
 ` : ''}<ul class="model-details">
@@ -112,17 +108,45 @@ export function modelFiltersSummary(ctx, { input = [], output = [], sort = 'name
 
 /** "12 models" / "1 model" / "No model matches". */
 export function modelCountText(ctx, n) {
-  if (n === 0) return ctx.t('client.modelCountZero');
-  if (n === 1) return ctx.t('client.modelCountOne');
-  return ctx.t('client.modelCountOther', { n: formatNumber(ctx, n) });
+  if (n === 0) return ctx.t('model.countZero');
+  if (n === 1) return ctx.t('model.countOne');
+  return ctx.t('model.countOther', { n: formatNumber(ctx, n) });
+}
+
+/** "437 models, page 2 of 18" (pageFirst: "Page 2 of 18, 437 models"); the count alone for one page. */
+export function modelStatusText(ctx, p, { pageFirst = false } = {}) {
+  const count = modelCountText(ctx, p.total);
+  if (p.pageCount <= 1) return count;
+  return ctx.t(pageFirst ? 'model.pageStatus' : 'model.listStatus', { count, page: formatNumber(ctx, p.page), pages: formatNumber(ctx, p.pageCount) });
+}
+
+/** One page of the list between two pagination navs. */
+function pagedModelList(ctx, { page: p, hrefFor, inPlace, ...list }) {
+  const nav = (key) => renderPagination(ctx, p, { label: ctx.t(key), hrefFor, inPlace, className: 'model-pagination' });
+  return html`${nav('pagination.modelsTop')}
+${modelList(ctx, list)}
+${nav('pagination.modelsBottom')}`;
+}
+
+/**
+ * Dialog fragment (`?fragment=1`): one page of the filtered list. app.js
+ * reads the page numbers and the texts to announce from the data attributes.
+ * @param {object} options modelList() options, plus page (paginate()) and
+ *   hrefFor (page number -> URL)
+ */
+export function modelFragment(ctx, options) {
+  const p = options.page;
+  return html`<div class="model-results" data-page="${p.page}" data-page-count="${p.pageCount}" data-status="${modelStatusText(ctx, p)}" data-page-status="${modelStatusText(ctx, p, { pageFirst: true })}">
+${pagedModelList(ctx, { ...options, inPlace: true })}
+</div>`;
 }
 
 /**
  * Filters and sort of the model list: a collapsed <details> whose summary
  * names the current state, holding check boxes (input capabilities,
  * output capabilities + tool calls: a model must have every checked one)
- * and the sort order (radio buttons). Used in the dialog (applied at once
- * by app.js) and in the page form (GET, without JavaScript).
+ * and the sort order (radio buttons). Used in the dialog (applied at once:
+ * app.js asks for the list again) and in the page form (GET, without JavaScript).
  * @param {object} filters parseModelFilters()
  * @param {string} prefix id prefix (dialog and page differ)
  */
@@ -153,8 +177,11 @@ ${MODEL_SORTS.map((s) => html`<div class="radio"><input type="radio" id="${prefi
  * @param {object} options.filters parseModelFilters() of the query
  * @param {string} options.pagePath path of this page (/model or /c/<id>/model)
  * @param {number} options.total models before filtering
+ * @param {object} options.page paginate() of the filtered list (`models`
+ *   holds only the models of this page)
+ * @param {(page: number) => string} options.hrefFor URL of a page
  */
-export function modelPageBody(ctx, { models, currentId, currentName, action, returnUrl, filters, pagePath, total }) {
+export function modelPageBody(ctx, { models, currentId, currentName, action, returnUrl, filters, pagePath, total, page, hrefFor }) {
   return html`<h1>${ctx.t('model.title')}</h1>
 <p>${ctx.t('model.currentLine')} <strong>${currentName}</strong></p>
 <p><a href="${returnUrl}">${ctx.t('model.back')}</a></p>
@@ -166,8 +193,8 @@ ${total ? html`<form class="model-filter-form" method="get" action="${pagePath}"
 </div>
 ${modelFilters(ctx, filters, 'models-page')}<p><button type="submit">${ctx.t('model.filterApply')}</button> <a href="${buildUrl(pagePath, { return: returnUrl })}">${ctx.t('model.filterReset')}</a></p>
 </form>
-<p class="model-count">${modelCountText(ctx, models.length)}</p>
-` : ''}${modelList(ctx, { models, currentId, action, returnUrl, emptyText: total ? ctx.t('client.modelCountZero') : null })}`;
+<p class="model-count">${modelStatusText(ctx, page)}</p>
+` : ''}${pagedModelList(ctx, { page, hrefFor, models, currentId, action, returnUrl, emptyText: total ? ctx.t('model.countZero') : null })}`;
 }
 
 /**

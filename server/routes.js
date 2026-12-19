@@ -10,7 +10,7 @@ import { displayOptions, formatNumber, displayGroups } from './views/messages.js
 import { buildUrl } from './views/pagination.js';
 import { ChatError } from './chat.js';
 import { isValidId } from './storage/index.js';
-import { modelLine, modelList, modelPageBody } from './views/models.js';
+import { modelLine, modelFragment, modelPageBody } from './views/models.js';
 import { parseModelFilters, filterModels } from './models.js';
 import { parametersLine, parametersForm, parametersPageBody, parametersSummary } from './views/parameters.js';
 import { parseParametersForm } from './parameters.js';
@@ -477,18 +477,25 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
     if (!target) return sendNotFound(req, res, 'conversation');
     const list = await models.list();
     const returnUrl = safeReturnUrl(req.query.return);
+    // Filters, sort and page from the query (GET form, or app.js for the dialog).
+    const filters = parseModelFilters(req.query);
+    const filtered = filterModels(list, filters);
+    const page = paginate(filtered.length, req.query.page, config.modelsPerPage ?? DEFAULTS.modelsPerPage);
+    const shown = {
+      models: filtered.slice(page.start, page.end), page, currentId: target.currentId, action: target.action, returnUrl,
+      hrefFor: (n) => buildUrl(req.path, {
+        return: returnUrl, q: filters.text || null, in: filters.input, out: filters.output, sort: filters.sort === 'name' ? null : filters.sort, page: n,
+      }),
+    };
     if (req.query.fragment === '1') {
       res.set('Cache-Control', 'no-store');
-      return res.type('html').send(String(modelList(req, { models: list, currentId: target.currentId, action: target.action, returnUrl })));
+      return res.type('html').send(String(modelFragment(req, { ...shown, emptyText: list.length ? req.t('model.countZero') : null })));
     }
     const title = req.t('model.title');
-    // Without JavaScript: filters and sort from the query (GET form).
-    const filters = parseModelFilters(req.query);
     send(req, res, 200, {
       title,
       body: modelPageBody(req, {
-        models: filterModels(list, filters), currentId: target.currentId, currentName: models.nameOf(target.currentId), action: target.action, returnUrl,
-        filters, pagePath: req.path, total: list.length,
+        ...shown, currentName: models.nameOf(target.currentId), filters, pagePath: req.path, total: list.length,
       }),
       sidebar: (await sidebarFor(req, undefined)).html,
     });

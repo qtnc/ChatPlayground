@@ -11,6 +11,7 @@
   },
   "messagesPerPage": 20,
   "conversationsPerPage": 25,
+  "modelsPerPage": 25,
   "modelsRefreshHours": 24,
   "requestTimeoutSeconds": 300,
   "stream": true,

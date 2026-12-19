@@ -217,9 +217,15 @@ accessibility checks". Run them only when the user asks.
 - Model list filters (user request 2026-12-02): `<details>` "Filters and
   sort: state" (check boxes input / output capabilities incl. text
   and tool calls, AND; sort radio name / price / price-desc, unknown prices
-  last), same markup in the dialog (applied at once by app.js from the
-  items' data attributes) and in the page's GET form (server filters:
-  `parseModelFilters`, `filterModels`).
+  last), same markup in the dialog (applied at once) and in the page's
+  GET form. Always applied by the server (`parseModelFilters`,
+  `filterModels`), never in app.js.
+- Model list pagination (step 30, `modelsPerPage`): the dialog asks for
+  one page at a time (`?fragment=1&page=N` + filters). Changing page
+  keeps the focus on the command used (user decision: quick repeated
+  Next / Previous): its navs are updated in place, a command with no
+  effect stays a focusable link with `aria-disabled`. Filters go back to
+  page 1. Count and page announced by the dialog status.
 - Models listed: at least one output the app shows (`CHAT_OUTPUTS`:
   text, image, audio); models without text output are listed too.
 - Workspace file into a new conversation: options link `/?attach=name`,

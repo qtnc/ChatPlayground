@@ -1659,12 +1659,13 @@
   }
 
   // ---- Model choice: the "Change model" link opens a modal dialog whose
-  // list is rendered by the server (fragment of the model page) each time it
-  // opens. The filter hides models whose name or id does not contain the
-  // text; the result count is announced by a status element inside the
-  // dialog (the page's live region is inert behind a modal dialog).
+  // list is rendered by the server, one page at a time (fragment of the
+  // model page), and asked for again when a filter, the sort or the page
+  // changes. The result count and the page are announced by a status
+  // element inside the dialog (the page's live region is inert behind a
+  // modal dialog).
 
-  const FILTER_ANNOUNCE_DELAY_MS = 400;
+  const FILTER_DELAY_MS = 400;
 
   function setupModelChoice(main, connection) {
     const dialog = document.getElementById('model-dialog');
@@ -1674,21 +1675,16 @@
     const nameEl = document.getElementById('current-model-name');
     if (!dialog || typeof dialog.showModal !== 'function' || !filter || !count || !listEl) return;
     let opener = null;
-    let countTimer = null;
+    let filterTimer = null; // filter typed, list not asked for yet
     let loadId = 0;
-
-    function countText(n) {
-      if (n === 0) return t('modelCountZero');
-      if (n === 1) return t('modelCountOne');
-      return t('modelCountOther', { n });
-    }
+    let shown = { page: 1, pageCount: 1 }; // last page displayed
+    let page = 1; // last page asked for
 
     // Filters and sort (check boxes in, out; radio buttons sort), applied
     // at once; the <details> summary names the current state.
     const filtersBox = dialog.querySelector('.model-filters');
     const checkedValues = (name) => [...dialog.querySelectorAll(`.model-filters input[name="${name}"]:checked`)].map((i) => i.value);
     const currentSort = () => dialog.querySelector('.model-filters input[name="sort"]:checked')?.value ?? 'name';
-    const listOf = (text) => (text ? text.split(',') : []);
 
     function updateFiltersSummary() {
       const summary = filtersBox?.querySelector('summary');
@@ -1699,46 +1695,71 @@
       summary.textContent = t('modelFilters', { state: t(key, { n, sort }) });
     }
 
-    /** Models in the chosen order (unknown prices last); the name order is data-order. */
-    function applySort() {
-      const form = listEl.querySelector('.model-list');
-      if (!form) return;
-      const sort = currentSort();
-      const items = [...form.querySelectorAll(':scope > .model-item')];
-      const order = (el) => Number(el.dataset.order) || 0;
-      const price = (el) => (el.dataset.price === '' || el.dataset.price === undefined ? null : Number(el.dataset.price));
-      const sign = sort === 'price-desc' ? -1 : 1;
-      items.sort((a, b) => {
-        if (sort === 'name') return order(a) - order(b);
-        const pa = price(a);
-        const pb = price(b);
-        if (pa === null || pb === null) return (pa === null) - (pb === null) || order(a) - order(b);
-        return sign * (pa - pb) || order(a) - order(b);
-      });
-      form.append(...items);
+    /**
+     * Update a pagination nav in place, so that the command just used keeps
+     * the focus (Next or Previous can be repeated without moving). A
+     * command that becomes unavailable loses its href but stays focusable.
+     */
+    function updateNav(nav, fresh) {
+      nav.querySelector('.pagination-status').textContent = fresh.querySelector('.pagination-status').textContent;
+      for (const link of nav.querySelectorAll('a[data-move]')) {
+        const next = fresh.querySelector(`a[data-move="${link.dataset.move}"]`);
+        // Attributes added before the others are removed: never unfocusable.
+        for (const { name, value } of next.attributes) link.setAttribute(name, value);
+        for (const name of link.getAttributeNames()) if (!next.hasAttribute(name)) link.removeAttribute(name);
+      }
     }
 
-    function applyFilter(announceLater) {
-      const query = filter.value.trim().toLowerCase();
-      const input = checkedValues('in');
-      const output = checkedValues('out');
-      let visible = 0;
-      for (const item of listEl.querySelectorAll('.model-item')) {
-        const inputs = listOf(item.dataset.input);
-        const outputs = listOf(item.dataset.output);
-        const match = (!query || (item.dataset.search ?? '').includes(query))
-          && input.every((m) => inputs.includes(m)) && output.every((m) => outputs.includes(m));
-        item.hidden = !match;
-        if (match) visible++;
+    /** Show a list fragment; the navs are kept when both lists have them. */
+    function showResults(fresh) {
+      const current = listEl.querySelector('.model-results');
+      const navs = current ? [...current.querySelectorAll('.model-pagination')] : [];
+      const freshNavs = [...fresh.querySelectorAll('.model-pagination')];
+      if (navs.length !== 2 || freshNavs.length !== 2) {
+        const hadFocus = listEl.contains(document.activeElement);
+        listEl.replaceChildren(fresh);
+        if (hadFocus) filter.focus();
+        return;
       }
-      clearTimeout(countTimer);
-      // While typing, the count is announced once the typing pauses.
-      if (announceLater) countTimer = setTimeout(() => { count.textContent = countText(visible); }, FILTER_ANNOUNCE_DELAY_MS);
-      else count.textContent = countText(visible);
+      navs.forEach((nav, i) => updateNav(nav, freshNavs[i]));
+      current.querySelector('.model-list').replaceWith(fresh.querySelector('.model-list'));
+      // The bottom nav moves with the length of the list.
+      if (navs[1].contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
+    }
+
+    /** Ask for a page of the list with the current filters. */
+    async function load(target, { paging = false } = {}) {
+      clearTimeout(filterTimer);
+      filterTimer = null;
+      page = target;
+      const id = ++loadId;
+      try {
+        const url = new URL(opener.href);
+        url.searchParams.set('fragment', '1');
+        url.searchParams.set('page', String(target));
+        url.searchParams.set('sort', currentSort());
+        if (filter.value.trim()) url.searchParams.set('q', filter.value.trim());
+        for (const name of ['in', 'out']) for (const value of checkedValues(name)) url.searchParams.append(name, value);
+        const response = await fetch(url, { headers: { Accept: 'text/html' } });
+        if (!response.ok) throw new Error(String(response.status));
+        const template = document.createElement('template');
+        template.innerHTML = await response.text();
+        if (id !== loadId) return;
+        const fresh = template.content.querySelector('.model-results');
+        showResults(fresh);
+        shown = { page: Number(fresh.dataset.page), pageCount: Number(fresh.dataset.pageCount) };
+        page = shown.page;
+        count.textContent = paging ? fresh.dataset.pageStatus : fresh.dataset.status;
+      } catch {
+        if (id !== loadId) return;
+        page = shown.page;
+        count.textContent = t('modelListFailed');
+      }
     }
 
     function close() {
-      clearTimeout(countTimer);
+      clearTimeout(filterTimer);
+      filterTimer = null;
       loadId++; // a list still loading is ignored
       if (dialog.open) dialog.close();
       const target = opener;
@@ -1746,34 +1767,36 @@
       target?.focus();
     }
 
-    async function open(link) {
+    function open(link) {
       opener = link;
       filter.value = '';
       listEl.replaceChildren();
+      shown = { page: 1, pageCount: 1 };
       count.textContent = t('loading');
       dialog.showModal();
       filter.focus();
-      const id = ++loadId;
-      try {
-        const url = new URL(link.href);
-        url.searchParams.set('fragment', '1');
-        const response = await fetch(url, { headers: { Accept: 'text/html' } });
-        if (!response.ok) throw new Error(String(response.status));
-        const markup = await response.text();
-        if (id !== loadId) return;
-        listEl.innerHTML = markup;
-        applySort();
-        applyFilter(false);
-      } catch {
-        if (id === loadId) count.textContent = t('modelListFailed');
-      }
+      load(1);
     }
 
-    filter.addEventListener('input', () => applyFilter(true));
-    filtersBox?.addEventListener('change', (event) => {
-      if (event.target?.name === 'sort') applySort();
+    // While typing, the list is asked for once the typing pauses.
+    filter.addEventListener('input', () => {
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(() => load(1), FILTER_DELAY_MS);
+    });
+    filtersBox?.addEventListener('change', () => {
       updateFiltersSummary();
-      applyFilter(false);
+      load(1);
+    });
+    listEl.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('a[data-move]');
+      if (!link) return;
+      event.preventDefault();
+      // A filter just typed: its first page comes first.
+      if (filterTimer !== null) return void load(1);
+      // Relative to the last page asked for: quick repeated presses add up.
+      const target = { first: 1, previous: page - 1, next: page + 1, last: shown.pageCount }[link.dataset.move];
+      if (target >= 1 && target <= shown.pageCount && target !== page) load(target, { paging: true });
     });
     // Enter in the filter must not submit anything.
     filter.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });

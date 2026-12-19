@@ -18,6 +18,7 @@ export const DEFAULTS = Object.freeze({
   extraHeaders: {},
   messagesPerPage: 20,
   conversationsPerPage: 25,
+  modelsPerPage: 25,
   modelsRefreshHours: 24,
   // Streaming upstream (the browser still gets one complete answer):
   // requestTimeoutSeconds = inactivity timeout when streaming, whole
@@ -167,6 +168,7 @@ function validate(cfg) {
   }
   checkPositiveInt(cfg, 'messagesPerPage', 1000);
   checkPositiveInt(cfg, 'conversationsPerPage', 1000);
+  checkPositiveInt(cfg, 'modelsPerPage', 1000);
   if (typeof cfg.modelsRefreshHours !== 'number' || !(cfg.modelsRefreshHours > 0)) {
     throw new ConfigError('"modelsRefreshHours" must be a positive number.');
   }

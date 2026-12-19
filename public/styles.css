@@ -234,7 +234,7 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
   display: flex; flex-wrap: wrap; gap: 0.25rem 1rem;
   margin: 0; padding: 0; list-style: none;
 }
-.pagination-current { color: var(--muted); }
+.pagination-current, .pagination a[aria-disabled="true"] { color: var(--muted); }
 .help { margin: 0; color: var(--muted); font-size: 0.9rem; }
 
 .prompt-form { display: grid; gap: 0.4rem; margin-top: 1.5rem; }
