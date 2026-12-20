@@ -95,7 +95,7 @@ ${links.map((l) => html`<li><a href="${l.href}" rel="noopener noreferrer">${l.te
  * the model dialog (model page without JavaScript).
  */
 export function modelLine(ctx, { modelName, href }) {
-  return html`<p class="model-line"><a id="change-model-link" href="${href}">${ctx.t('model.currentLine')} <span id="current-model-name">${modelName}</span></a></p>`;
+  return html`<p class="model-line"><a id="change-model-link" role="button" href="${href}">${ctx.t('model.currentLine')} <span id="current-model-name">${modelName}</span></a></p>`;
 }
 
 /** Text of a sort order ("by price, lowest first"). */

@@ -25,7 +25,7 @@ import { formatNumber } from './messages.js';
  */
 export function systemPromptArea(ctx, { name, href, modified = false, applyAction = '', returnUrl = '/' }) {
   return html`<div id="system-prompt-area">
-<p class="system-prompt-line"><a id="system-prompt-link" href="${href}">${ctx.t('systemPrompt.line')} <span id="current-system-prompt">${name ?? ctx.t('systemPrompt.none')}</span></a></p>
+<p class="system-prompt-line"><a id="system-prompt-link" role="button" href="${href}">${ctx.t('systemPrompt.line')} <span id="current-system-prompt">${name ?? ctx.t('systemPrompt.none')}</span></a></p>
 ${modified ? html`<form id="system-prompt-notice" class="system-prompt-notice" method="post" action="${applyAction}">
 <input type="hidden" name="return" value="${returnUrl}">
 <p class="notice">${ctx.t('systemPrompt.modified', { name })}</p>

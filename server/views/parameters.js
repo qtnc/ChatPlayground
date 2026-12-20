@@ -34,7 +34,7 @@ export function parametersSummary(ctx, settings, model, features = {}) {
 
 /** Link near the prompt: "Parameters: summary"; opens the parameters dialog (page without JavaScript). */
 export function parametersLine(ctx, { summary, href }) {
-  return html`<p class="parameters-line"><a id="parameters-link" href="${href}">${ctx.t('parameters.line')} <span id="current-parameters">${summary}</span></a></p>`;
+  return html`<p class="parameters-line"><a id="parameters-link" role="button" href="${href}">${ctx.t('parameters.line')} <span id="current-parameters">${summary}</span></a></p>`;
 }
 
 /** Error text of a field. */
