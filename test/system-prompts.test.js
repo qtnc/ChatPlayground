@@ -102,7 +102,7 @@ test('suggested replies: buttons only when asked (assistant), escaped, code kept
 
 test('area: line naming the prompt, notice with a real form', () => {
   const none = String(systemPromptArea(en, { name: null, href: '/system-prompt?return=%2F' }));
-  assert.equal(none, '<div id="system-prompt-area">\n<p class="system-prompt-line"><a id="system-prompt-link" href="/system-prompt?return=%2F">System prompt: <span id="current-system-prompt">none</span></a></p>\n</div>');
+  assert.equal(none, '<div id="system-prompt-area">\n<p class="system-prompt-line"><a id="system-prompt-link" role="button" href="/system-prompt?return=%2F">System prompt: <span id="current-system-prompt">none</span></a></p>\n</div>');
   const modified = String(systemPromptArea(fr, { name: 'Trad', href: '/x', modified: true, applyAction: '/c/1/system-prompt/apply', returnUrl: '/c/1' }));
   assert.ok(modified.includes('<form id="system-prompt-notice" class="system-prompt-notice" method="post" action="/c/1/system-prompt/apply">'));
   assert.ok(modified.includes('<p class="notice">Le prompt système « Trad » a été modifié depuis sa copie dans cette conversation.</p>'));
@@ -207,6 +207,9 @@ test('create / edit / delete: JSON for the dialog, pages and redirects without J
   const fragment = await request('GET', '/system-prompts/new?fragment=1');
   assert.ok(fragment.body.startsWith('<h2 id="system-prompt-form-heading" tabindex="-1">New system prompt</h2>'));
   assert.ok(fragment.body.includes('<button type="button" class="dialog-back">Cancel</button>'));
+  // File field (JavaScript only: hidden by CSS without the "js" class), never submitted (no name).
+  assert.match(fragment.body, /<div class="field sp-file">\s*<label for="sp-file">Load the content from a text file<\/label>\s*<input type="file" id="sp-file" aria-describedby="sp-file-help sp-file-error" data-max-length="\d+" data-max-text="[^"]+">/);
+  assert.match(fragment.body, /<p id="sp-file-error" class="field-error" role="alert" hidden><\/p>/);
 
   const id = await createPrompt('Pirate', 'Talk like a pirate.');
   const bad = await request('POST', '/system-prompts/new', { body: { name: 'pirate', content: '' }, json: true });
@@ -241,7 +244,7 @@ test('create / edit / delete: JSON for the dialog, pages and redirects without J
 test('new conversation: chosen prompt copied in and sent upstream; list and line', async () => {
   const id = await createPrompt('Haiku poet', 'Answer in haiku.');
   const home = await request('GET', '/');
-  assert.ok(home.body.includes('<a id="system-prompt-link" href="/system-prompt?return=%2F">System prompt: <span id="current-system-prompt">'));
+  assert.ok(home.body.includes('<a id="system-prompt-link" role="button" href="/system-prompt?return=%2F">System prompt: <span id="current-system-prompt">'));
   assert.match(home.body, /<dialog id="system-prompt-dialog" class="model-dialog system-prompt-dialog" aria-labelledby="system-prompt-dialog-heading">\s*<h1 id="system-prompt-dialog-heading">System prompts<\/h1>\s*<p id="system-prompt-status" role="status"><\/p>/);
 
   const chosen = await request('POST', '/system-prompt', { body: { systemPrompt: id }, json: true });

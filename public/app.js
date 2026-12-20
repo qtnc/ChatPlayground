@@ -2146,6 +2146,59 @@
     });
   }
 
+  // ---- System prompt form: "Load the content from a text file" (field
+  // shown only with JavaScript, never submitted). The file is read here and
+  // its text replaces the textarea content; nothing is saved until the form
+  // is. The name field, when empty, gets the file name without extension.
+  // Success goes to the dialog status (the page live region outside it);
+  // refusals to the field's own alert.
+  function setupSystemPromptFiles() {
+    document.addEventListener('change', async (event) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || input.id !== 'sp-file') return;
+      const file = input.files?.[0];
+      input.value = ''; // the same file can be chosen again
+      if (!file) return;
+      const form = input.form;
+      const textarea = form?.querySelector('#sp-content');
+      const error = form?.querySelector('#sp-file-error');
+      if (!textarea || !error) return;
+      const maxLength = Number(input.dataset.maxLength) || Infinity;
+      const showError = (key) => {
+        error.textContent = t(key, { name: file.name, max: input.dataset.maxText ?? '' });
+        error.hidden = false;
+      };
+      error.hidden = true;
+      error.textContent = '';
+      // A UTF-16 code unit takes at most 3 UTF-8 bytes: larger files are
+      // too long without reading them.
+      if (file.size > maxLength * 3) return showError('systemPromptFileTooLong');
+      let text;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      } catch (err) {
+        return showError(err instanceof TypeError ? 'systemPromptFileNotText' : 'systemPromptFileFailed');
+      }
+      if (text.includes(String.fromCharCode(0))) return showError('systemPromptFileNotText');
+      text = text.replace(/\r\n?/g, '\n');
+      if (!text.trim()) return showError('systemPromptFileEmpty');
+      if (text.length > maxLength) return showError('systemPromptFileTooLong');
+      textarea.value = text;
+      const nameField = form.querySelector('#sp-name');
+      if (nameField && !nameField.value.trim()) {
+        const base = file.name.replace(/\.[^.]+$/, '') || file.name;
+        nameField.value = nameField.maxLength > 0 ? base.slice(0, nameField.maxLength) : base;
+      }
+      textarea.focus();
+      textarea.setSelectionRange(0, 0);
+      textarea.scrollTop = 0;
+      const message = t('systemPromptFileLoaded', { name: file.name });
+      const status = input.closest('dialog')?.querySelector('[role="status"]');
+      if (status) status.textContent = message;
+      else announce(message);
+    });
+  }
+
   // ---- "Create a branch from message N" (message details). Without
   // JavaScript the form posts and redirects; here it is posted with fetch so
   // that the new conversation page announces the branch (flash), and a
@@ -2199,6 +2252,7 @@
   setupSidebar();
   setupCopyButtons();
   setupBranchForms();
+  setupSystemPromptFiles();
 
   // Chat pages carry data-conversation-id on <main> ("" = new conversation);
   // other pages (404…) have no WebSocket.

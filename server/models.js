@@ -37,22 +37,29 @@ export function tokenPricing(model) {
 const stringList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 const positiveInt = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 
-/** Absolute http(s) URL of a link of the /models response, or null. */
-function absoluteUrl(value, baseUrl) {
-  if (typeof value !== 'string' || !value) return null;
+/**
+ * Web page of a model on openrouter.ai (full description: the API gives it
+ * cut), or null when the models do not come from openrouter.ai. The
+ * /models response holds no such link: the URL is built from the id, as
+ * the site does (https://openrouter.ai/<author>/<slug>; variants such as
+ * ":free" and aliases such as "~author/x-latest" included).
+ */
+function openRouterPageUrl(id, baseUrl) {
+  let host;
   try {
-    const url = new URL(value, baseUrl);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+    host = new URL(baseUrl).hostname;
   } catch {
     return null;
   }
+  if (host !== 'openrouter.ai') return null;
+  return `https://openrouter.ai/${id.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 /**
  * One model of the /models response, normalised.
  * @param {object} raw entry of data[]
  * @param {object} [options]
- * @param {string} [options.baseUrl] resolves relative links (links.details)
+ * @param {string} [options.baseUrl] provider base URL (openrouter.ai: model web page)
  * @param {string} [options.provider] name of the provider, kept in the model
  * @returns {object|null} null if the entry has no usable id
  */
@@ -90,8 +97,7 @@ export function normalizeModel(raw, { baseUrl, provider = null } = {}) {
     supportedParameters,
     defaultParameters: raw.default_parameters && typeof raw.default_parameters === 'object' ? raw.default_parameters : {},
     reasoning: raw.reasoning && typeof raw.reasoning === 'object' ? raw.reasoning : null,
-    // links.details: per-provider details (JSON, OpenRouter endpoints API).
-    detailsUrl: baseUrl ? absoluteUrl(raw.links?.details, baseUrl) : null,
+    pageUrl: baseUrl ? openRouterPageUrl(raw.id, baseUrl) : null,
     huggingFaceUrl: typeof raw.hugging_face_id === 'string' && raw.hugging_face_id.trim()
       ? `https://huggingface.co/${raw.hugging_face_id.trim().split('/').map(encodeURIComponent).join('/')}`
       : null,

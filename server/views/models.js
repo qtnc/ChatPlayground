@@ -53,7 +53,7 @@ export function modelDetails(ctx, model) {
 /** Links of a model ({href, text}), when the /models entry provides them. */
 export function modelLinks(ctx, model) {
   const links = [];
-  if (model.detailsUrl) links.push({ href: model.detailsUrl, text: ctx.t('model.detailsLink') });
+  if (model.pageUrl) links.push({ href: model.pageUrl, text: ctx.t('model.pageLink') });
   if (model.huggingFaceUrl) links.push({ href: model.huggingFaceUrl, text: ctx.t('model.huggingFaceLink') });
   return links;
 }

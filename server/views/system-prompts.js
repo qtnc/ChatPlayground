@@ -111,6 +111,10 @@ export function systemPromptForm(ctx, { prompt = null, values = null, errors = {
   };
   const n = field('name');
   const c = field('content');
+  // File field (JavaScript only, read by app.js into the textarea; it has
+  // no name: never submitted).
+  const maxLength = maxContentLength ?? DEFAULTS.maxSystemPromptLength;
+  const maxText = formatNumber(ctx, maxLength);
   const heading = dialog
     ? html`<h2 id="system-prompt-form-heading" tabindex="-1">${title}</h2>`
     : html`<h1 id="system-prompt-form-heading">${title}</h1>`;
@@ -127,6 +131,12 @@ ${n.error}</div>
 <textarea id="sp-content" name="content" rows="12"${c.attrs}>
 ${content}</textarea>
 ${c.error}<p id="sp-content-help" class="help">${ctx.t('systemPrompt.contentHelp')}</p>
+</div>
+<div class="field sp-file">
+<label for="sp-file">${ctx.t('systemPrompt.fileLabel')}</label>
+<input type="file" id="sp-file" aria-describedby="sp-file-help sp-file-error" data-max-length="${maxLength}" data-max-text="${maxText}">
+<p id="sp-file-help" class="help">${ctx.t('systemPrompt.fileHelp', { max: maxText })}</p>
+<p id="sp-file-error" class="field-error" role="alert" hidden></p>
 </div>
 <div class="dialog-actions">
 <button type="submit">${ctx.t('systemPrompt.save')}</button>

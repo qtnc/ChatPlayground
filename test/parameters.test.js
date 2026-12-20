@@ -223,10 +223,10 @@ async function sendAndWait(conversationId, text) {
 test('conversation page: parameters link and dialog shell', async () => {
   const c = await makeConversation({ model: 'mistralai/pixtral-large-2502', temperature: 0.3 });
   const { body } = await request('GET', `/c/${c.id}`);
-  assert.ok(body.includes(`<p class="parameters-line"><a id="parameters-link" href="/c/${c.id}/parameters?return=${encodeURIComponent(`/c/${c.id}`)}">Parameters: <span id="current-parameters">temperature 0.3</span></a></p>`));
+  assert.ok(body.includes(`<p class="parameters-line"><a id="parameters-link" role="button" href="/c/${c.id}/parameters?return=${encodeURIComponent(`/c/${c.id}`)}">Parameters: <span id="current-parameters">temperature 0.3</span></a></p>`));
   assert.match(body, /<dialog id="parameters-dialog" class="parameters-dialog" aria-labelledby="parameters-dialog-heading">\s*<h1 id="parameters-dialog-heading">Generation parameters<\/h1>\s*<p id="parameters-status" role="alert"><\/p>/);
   const home = await request('GET', '/');
-  assert.ok(home.body.includes('<a id="parameters-link" href="/parameters?return=%2F">Parameters: <span id="current-parameters">'));
+  assert.ok(home.body.includes('<a id="parameters-link" role="button" href="/parameters?return=%2F">Parameters: <span id="current-parameters">'));
 });
 
 test('parameters page and dialog fragment follow the model', async () => {

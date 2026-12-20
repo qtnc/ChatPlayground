@@ -247,6 +247,12 @@ accessibility checks". Run them only when the user asks.
   page 1. Count and page announced by the dialog status.
 - Models listed: at least one output the app shows (`CHAT_OUTPUTS`:
   text, image, audio); models without text output are listed too.
+- Model links (user request 2026-12-20): the OpenRouter API cuts
+  descriptions (list and endpoints API alike); the full one is only on
+  the model web page. `pageUrl` = `https://openrouter.ai/<id>` (built
+  from the id: the JSON has no such link; works for `:free` / `:batch`
+  variants and `~` aliases), only when the provider baseUrl host is
+  openrouter.ai. It replaced the JSON `links.details` link (dropped).
 - Workspace file into a new conversation: options link `/?attach=name`,
   app.js posts `/attachments/workspace` (pending copy) and removes the
   parameter from the URL. `sidebar()` marks "New conversation" current
@@ -268,6 +274,12 @@ accessibility checks". Run them only when the user asks.
   Names are unique (case-insensitive). A deleted original leaves the
   copies untouched (no notice). Example prompts are seeded only when
   `system-prompts.json` does not exist yet.
+  Loading from a file (user request 2026-12-20): file field after the
+  content (JS only, no name, never submitted), read by app.js (UTF-8,
+  no NUL, `maxSystemPromptLength`); its text replaces the textarea
+  content, fills an empty name with the file name, nothing saved before
+  Save; focus to the textarea, success in the dialog status, refusals in
+  the field's own alert. No server change.
 - Lines near the prompt (model, parameters, system prompt) sit in
   `#prompt-options`, outside `#prompt-form` (they may hold forms).
 - Branch: "Create a branch from message N" form in the message details

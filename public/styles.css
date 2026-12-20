@@ -236,6 +236,9 @@ main h1 { font-size: 1.5rem; overflow-wrap: anywhere; }
 }
 .pagination-current, .pagination a[aria-disabled="true"] { color: var(--muted); }
 .help { margin: 0; color: var(--muted); font-size: 0.9rem; }
+/* Loading a system prompt from a file needs JavaScript (read by app.js). */
+.sp-file { display: none; }
+.js .sp-file { display: block; }
 
 .prompt-form { display: grid; gap: 0.4rem; margin-top: 1.5rem; }
 .prompt-form label { font-weight: bold; }

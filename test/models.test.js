@@ -46,12 +46,14 @@ test('normalizeModel: fields, defaults and invalid entries', () => {
   assert.equal(bare.tools, false);
   assert.deepEqual(bare.pricing, { input: null, output: null, cacheRead: null, cacheWrite: null });
   assert.equal(bare.contextLength, null);
-  assert.equal(bare.detailsUrl, null);
+  assert.equal(bare.pageUrl, null);
   assert.equal(bare.huggingFaceUrl, null);
   const linked = normalizeModel({ id: 'a/b', links: { details: '/api/v1/models/a/b/endpoints' }, hugging_face_id: 'Org/Model 1' }, { baseUrl: 'https://openrouter.ai/api/v1/' });
-  assert.equal(linked.detailsUrl, 'https://openrouter.ai/api/v1/models/a/b/endpoints');
+  assert.equal(linked.pageUrl, 'https://openrouter.ai/a/b');
   assert.equal(linked.huggingFaceUrl, 'https://huggingface.co/Org/Model%201');
-  assert.equal(normalizeModel({ id: 'a/b', links: { details: 'javascript:alert(1)' } }, { baseUrl: 'https://x.test/' }).detailsUrl, null);
+  assert.equal(normalizeModel({ id: 'a/b' }, { baseUrl: 'https://api.groq.com/openai/v1/' }).pageUrl, null, 'other host: no page link');
+  assert.equal(normalizeModel({ id: 'a/b:free' }, { baseUrl: 'https://openrouter.ai/api/v1/' }).pageUrl, 'https://openrouter.ai/a/b%3Afree');
+  assert.equal(normalizeModel({ id: '~a/b-latest' }, { baseUrl: 'https://openrouter.ai/api/v1/' }).pageUrl, 'https://openrouter.ai/~a/b-latest');
   const router = normalizeModel({ id: 'openrouter/auto', name: 'Auto', pricing: { prompt: '-1', completion: '-1' } });
   assert.equal(router.variablePricing, true);
   assert.equal(router.pricing.input, null);
@@ -275,14 +277,14 @@ async function makeConversation(model = 'openrouter/free') {
 test('pages show the current model and a link to change it; the dialog shell is present', async () => {
   const c = await makeConversation('openai/gpt-6.2-astra-pro');
   const { body } = await request('GET', `/c/${c.id}`);
-  assert.ok(body.includes(`<p class="model-line"><a id="change-model-link" href="/c/${c.id}/model?return=${encodeURIComponent(`/c/${c.id}`)}">Model: <span id="current-model-name">OpenAI: GPT-6.2 Astra Pro (Mock)</span></a></p>`), 'one link naming the model');
+  assert.ok(body.includes(`<p class="model-line"><a id="change-model-link" role="button" href="/c/${c.id}/model?return=${encodeURIComponent(`/c/${c.id}`)}">Model: <span id="current-model-name">OpenAI: GPT-6.2 Astra Pro (Mock)</span></a></p>`), 'one link naming the model');
   assert.match(body, /<dialog id="model-dialog" class="model-dialog" aria-labelledby="model-dialog-heading">\s*<h1 id="model-dialog-heading">Choose a model<\/h1>/);
   assert.match(body, /<label for="model-filter">Filter by name<\/label>\s*<input type="search" id="model-filter" autocomplete="off">\s*<details class="model-filters" id="model-dialog-filters">\s*<summary>Filters and sort: no filter, by name<\/summary>[\s\S]*?<\/details>\s*<p id="model-count" role="status"><\/p>/);
   assert.match(body, /<input type="checkbox" id="model-dialog-in-image" name="in" value="image"> <label for="model-dialog-in-image">Images<\/label>/);
   assert.match(body, /<input type="checkbox" id="model-dialog-out-tools" name="out" value="tools"> <label for="model-dialog-out-tools">Tool calls<\/label>/);
   assert.match(body, /<input type="radio" id="model-dialog-sort-name" name="sort" value="name" checked>/);
   const home = await request('GET', '/', { lang: 'fr' });
-  assert.ok(home.body.includes('<a id="change-model-link" href="/model?return=%2F">Modèle : <span id="current-model-name">Free Models Router (Mock)</span></a>'));
+  assert.ok(home.body.includes('<a id="change-model-link" role="button" href="/model?return=%2F">Modèle : <span id="current-model-name">Free Models Router (Mock)</span></a>'));
 });
 
 test('model page (without JavaScript) and dialog fragment', async () => {
@@ -304,7 +306,8 @@ test('model page (without JavaScript) and dialog fragment', async () => {
   // Description (Markdown) and links when the /models entry has them.
   assert.ok(fragment.body.includes('<div class="model-description markdown"><p>The simplest way to get free inference.'));
   const mockBase = `http://127.0.0.1:${mock.address().port}`;
-  assert.ok(fragment.body.includes(`<li><a href="${mockBase}/api/v1/models/openrouter/free/endpoints" rel="noopener noreferrer">Provider details (JSON)</a></li>`));
+  assert.ok(!fragment.body.includes(mockBase), 'no model page link: the models do not come from openrouter.ai');
+  assert.ok(!fragment.body.includes('/endpoints'), 'no JSON details link');
   assert.ok(!fragment.body.includes('<html'));
 
   assert.equal((await request('GET', `/c/${randomUUID()}/model`)).status, 404);
