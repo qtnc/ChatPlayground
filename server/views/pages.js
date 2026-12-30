@@ -103,7 +103,7 @@ export function attachmentsField(req, {
   const totalText = formatSize(req, maxTotalSize);
   return html`<div id="attachments" class="attachments" hidden data-max-count="${maxCount}" data-max-size="${maxSize}" data-max-size-text="${sizeText}" data-max-total-size="${maxTotalSize}" data-max-total-size-text="${totalText}" data-modalities="${modalities.join(',')}" data-initial="${JSON.stringify(initial)}"${workspaceFile ? html` data-workspace-file="${workspaceFile}"` : ''}>
 <label for="attachment-input">${req.t('attachments.label')}</label>
-<input type="file" id="attachment-input" multiple aria-describedby="attachment-help attachment-error">
+<input type="file" id="attachment-input" multiple aria-keyshortcuts="Control+U" aria-describedby="attachment-help attachment-error">
 <p id="attachment-help" class="help">${req.t('attachments.help', { n: maxCount, size: sizeText, total: totalText })}</p>
 <p id="attachment-error" class="field-error" hidden></p>
 <p id="attachment-list-title" class="attachments-title" hidden></p>

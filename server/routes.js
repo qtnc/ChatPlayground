@@ -12,6 +12,7 @@ import { ChatError } from './chat.js';
 import { isValidId } from './storage/index.js';
 import { modelLine, modelFragment, modelPageBody } from './views/models.js';
 import { parseModelFilters, filterModels } from './models.js';
+import { balanceBody } from './views/balance.js';
 import { parametersLine, parametersForm, parametersPageBody, parametersSummary } from './views/parameters.js';
 import { parseParametersForm, effectiveSettings } from './parameters.js';
 import { exportConversation, exportFileName } from './export.js';
@@ -54,7 +55,7 @@ export function safeReturnUrl(value) {
 /** Models stand-in when the app is created without a models instance (tests). */
 const NO_MODELS = { labelOf: (ref) => ref?.model ?? '', peek: () => null, load: async () => ({ models: [], unavailable: [] }), get: async () => null };
 
-export function createRouter({ config = {}, storage, jobs = null, chat = null, models = NO_MODELS, i18n, workspace = chat?.workspace ?? null }) {
+export function createRouter({ config = {}, storage, jobs = null, chat = null, models = NO_MODELS, balances = null, i18n, workspace = chat?.workspace ?? null }) {
   const router = express.Router();
   const perPage = config.conversationsPerPage ?? DEFAULT_CONVERSATIONS_PER_PAGE;
   const messagesPerPage = config.messagesPerPage ?? DEFAULT_MESSAGES_PER_PAGE;
@@ -103,7 +104,7 @@ export function createRouter({ config = {}, storage, jobs = null, chat = null, m
   }
 
   function send(req, res, status, options) {
-    res.status(status).type('html').send(String(layout(req, { clientConfig, maxTitleLength, providers, ...options, i18n })));
+    res.status(status).type('html').send(String(layout(req, { clientConfig, maxTitleLength, providers, balanceLink: Boolean(balances?.available), ...options, i18n })));
   }
 
   async function sendNotFound(req, res, kind) {
@@ -933,6 +934,20 @@ ${await systemPromptAreaFor(req, target, req.originalUrl)}`;
       if (wantsJson(req)) return res.status(404).json({ error: err.code, text: workspaceErrorText(req, err) });
       return sendNotFound(req, res, 'file');
     }
+  });
+
+  // ---- Balance at the providers, asked each time the page is opened.
+
+  router.get('/balance', async (req, res, next) => {
+    if (!balances?.available) return next();
+    const list = await balances.load();
+    res.set('Cache-Control', 'no-store');
+    send(req, res, 200, {
+      title: req.t('balance.title'),
+      body: balanceBody(req, list),
+      sidebar: (await sidebarFor(req, undefined)).html,
+      balancePage: true,
+    });
   });
 
   router.get('/lang/:code', (req, res) => {

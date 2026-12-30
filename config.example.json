@@ -16,7 +16,8 @@
       "sessionIdField": "session_id",
       "assistantMessages": "raw",
       "maxTokensField": "max_tokens",
-      "serverTools": "auto"
+      "serverTools": "auto",
+      "balance": "auto"
     },
     {
       "name": "Groq",

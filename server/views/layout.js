@@ -1,4 +1,4 @@
-// Page layout: skip link, banner (app name, "Files" link, sidebar toggle,
+// Page layout: skip link, banner (app name, "Files" and "Balance" links, sidebar toggle,
 // language menu),
 // conversation sidebar (<nav>), <main>, then the option dialogs. Every page
 // goes through it. The dialogs come after <main> so that the CSS rule
@@ -162,9 +162,12 @@ ${hrefFor ? renderPagination(req, pagination, { label: req.t('pagination.convers
  * @param {object} options.i18n i18n instance (languages, client strings)
  * @param {boolean} [options.filesPage] the workspace page (/files): marks
  *   <main> for app.js (WebSocket for change notices) and the header link
+ * @param {boolean} [options.balanceLink] a provider can give its balance:
+ *   show the header link
+ * @param {boolean} [options.balancePage] the balance page: marks that link
  * @param {*} [options.dialogs] more dialogs after <main>
  */
-export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, maxTitleLength, providers = [], i18n, filesPage = false, dialogs = '' }) {
+export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPrompt = false, conversationId, clientConfig = {}, maxTitleLength, providers = [], i18n, filesPage = false, balanceLink = false, balancePage = false, dialogs = '' }) {
   const appName = req.t('app.name');
   return html`<!doctype html>
 <html lang="${req.locale}">
@@ -183,7 +186,8 @@ export function layout(req, { title, body, sidebar: sidebarHtml = null, hasPromp
 <header class="banner">
 <a class="app-name" href="/">${appName}</a>
 <a class="files-link" href="/files"${filesPage ? html` aria-current="page"` : ''}>${req.t('files.title')}</a>
-${sidebarHtml ? html`<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>${req.t('sidebar.toggle')}</button>` : ''}
+${balanceLink ? html`<a class="balance-link" href="/balance"${balancePage ? html` aria-current="page"` : ''}>${req.t('balance.title')}</a>
+` : ''}${sidebarHtml ? html`<button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar" aria-expanded="true" hidden>${req.t('sidebar.toggle')}</button>` : ''}
 ${languageMenu(req, i18n.languages())}
 </header>
 ${sidebarHtml}

@@ -7,6 +7,8 @@
 //
 // Endpoints:
 //   GET  /v1/models             -> mock/fixtures/models.json
+//   GET  /v1/credits, /v1/key   -> account balance and key limits, like
+//                                  OpenRouter
 //   POST /v1/chat/completions   -> canned answer, shape copied from a real
 //                                  OpenRouter response (fixtures/chat-success.real.json)
 //
@@ -678,6 +680,12 @@ ${BUTTONS_BLOCK}`;
       log('[mock] models');
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(modelsFixture);
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/credits') {
+      return sendJson(res, 200, { data: { total_credits: 28, total_usage: 14.937549336 } });
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/key') {
+      return sendJson(res, 200, { data: { limit: 100, limit_reset: null, limit_remaining: 85.103134664, usage: 14.896865336, is_free_tier: false, free_model_daily_requests: { used: 3, limit: 1000, remaining: 997 } } });
     }
     if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
       const chunks = [];

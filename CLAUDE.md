@@ -166,7 +166,7 @@ accessibility checks". Run them only when the user asks.
 - Providers (step 31, `server/providers.js`): config `providers`
   [{name, baseUrl, apiKeyEnvVar, apiKeyFile, extraHeaders, extraBody,
   streamUsage, sessionIdField, assistantMessages, maxTokensField,
-  serverTools}] (`PROVIDER_DEFAULTS`); the old flat format is refused, no
+  serverTools, balance}] (`PROVIDER_DEFAULTS`); the old flat format is refused, no
   backward compatibility. Key: variable first when set, else file; none
   configured = no key; configured but not found = provider ignored with a
   warning, startup fails only without any usable provider.
@@ -435,6 +435,15 @@ accessibility checks". Run them only when the user asks.
   texts shifted +1 (markdown-it tokens, never a plain regex: code blocks
   stay untouched). Files and sources by name only; no reasoning, no tool
   actions. No import (user decision).
+- Balance (user request 2026-12-30, `server/balance.js`): page `/balance`,
+  header link shown only when a provider supports it (provider option
+  `balance` auto | true | false, auto = host openrouter.ai). `GET credits`
+  (account; works with the user's normal key, may be refused to others)
+  and `GET key` (key limit, free requests left), asked on each opening,
+  never cached.
+- Ctrl+U on chat pages opens the file chooser (replaces the browser's view
+  source; not while a modal dialog is open); focus not moved.
+- Model text filter: every word must be in the name or id, in any order.
 - Limits (config, defaults in `DEFAULTS`): `maxSystemPromptLength`,
   `maxMessageLength`, `maxTitleLength` (characters),
   `maxAttachmentSize`, `maxAttachments`, `maxAttachmentsTotalSize`

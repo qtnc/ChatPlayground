@@ -10,6 +10,7 @@ import { JobManager } from './jobs.js';
 import { createLlmClient } from './llm.js';
 import { createChat } from './chat.js';
 import { createModels } from './models.js';
+import { createBalances } from './balance.js';
 import { EXAMPLE_SYSTEM_PROMPTS } from './system-prompts.js';
 
 async function main() {
@@ -55,7 +56,7 @@ async function main() {
   const chat = createChat({
     config, storage, jobs, llm, models, notify: (...args) => ws?.publish(...args), notifyAll: (message) => ws?.broadcast(message),
   });
-  const server = http.createServer(createApp({ config, storage, jobs, chat, models }));
+  const server = http.createServer(createApp({ config, storage, jobs, chat, models, balances: createBalances({ config, getApiKey }) }));
   ws = setupWebSocket(server, { config, storage, jobs, chat, models });
 
   // Clean shutdown: pending requests are stopped so their unanswered user

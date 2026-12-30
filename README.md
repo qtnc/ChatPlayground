@@ -24,7 +24,7 @@ everyone.
 - Several providers at once (e.g. OpenRouter, Groq and a local server):
   the models of all of them are listed together, and each request goes to
   the provider of the chosen model.
-- Model choice in a dialog with a filter by name, filters by provider and capability
+- Model choice in a dialog with a filter by name (words in any order), filters by provider and capability
   (input: text, images, audio, video, files; output: text, images,
   audio, tool calls) and a sort by name or price (input + output price), the model's
   capabilities, prices and context length (from the provider's
@@ -62,7 +62,7 @@ everyone.
   Scripts and other text files come as code blocks (download button).
   PDF or other binary files cannot be produced through Chat Completions
   without tools.
-- File attachments (any kind, 5 MB per file by default): text files are
+- File attachments (Ctrl+U or the file field; any kind, 5 MB per file by default): text files are
   sent as text to every model; images, PDF and other documents, audio and
   video as content parts, when the selected model accepts them (its input
   modalities). Attached files are shown in the message (images as small
@@ -113,6 +113,8 @@ everyone.
 - Date and time: given to the model as soon as one access is given
   (OpenRouter's `openrouter:datetime`, otherwise a local tool).
 - Conversation totals: answers, tokens, cost, context usage.
+- Balance page (link in the header, OpenRouter only): remaining credits,
+  limit of the API key, free model requests left today.
 - Stop button; on stop or error, the unanswered message is put back in
   the text field, and its attached files in the list.
 - User interface in English and French.
@@ -290,6 +292,7 @@ provider; each request goes to the provider of the chosen model.
 | `assistantMessages` | `raw`: previous answers are re-sent as returned; `standard`: only role, content, name and tool calls (always the case for the answers of another provider). |
 | `maxTokensField` | `max_tokens` or `max_completion_tokens`. |
 | `serverTools` | OpenRouter server tools (web access, date): `"auto"` (default: on when `baseUrl` is on openrouter.ai), `true` or `false`. Without them no web access is offered. |
+| `balance` | Balance page, through OpenRouter's `/credits` and `/key` endpoints: `"auto"` (default: on when `baseUrl` is on openrouter.ai), `true` or `false`. |
 
 Without `apiKeyEnvVar` and `apiKeyFile` (or with `""` / `null`), the
 provider is used without a key (local servers). When a key is configured

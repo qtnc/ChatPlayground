@@ -6,7 +6,7 @@ import { ROOT_DIR } from './config.js';
 import { createI18n } from './i18n.js';
 import { createRouter } from './routes.js';
 
-export function createApp({ config, storage, jobs = null, chat = null, models, i18n = createI18n() } = {}) {
+export function createApp({ config, storage, jobs = null, chat = null, models, balances, i18n = createI18n() } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.locals.config = config;
@@ -17,6 +17,6 @@ export function createApp({ config, storage, jobs = null, chat = null, models, i
   app.use(i18n.middleware);
   // Optional fixed locale for numbers and costs (see views/messages.js numberLocale).
   app.use((req, res, next) => { req.numberLocale = config?.numberLocale || null; next(); });
-  app.use(createRouter({ config, storage, jobs, chat, models, i18n }));
+  app.use(createRouter({ config, storage, jobs, chat, models, balances, i18n }));
   return app;
 }

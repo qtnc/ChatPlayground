@@ -32,6 +32,9 @@ export const PROVIDER_DEFAULTS = Object.freeze({
   // true / false force it. Without them, no web access is offered and the
   // date comes from our get_datetime tool.
   serverTools: 'auto',
+  // Balance page: OpenRouter's /credits and /key endpoints. "auto" = on
+  // when the baseUrl host is openrouter.ai; true / false force it.
+  balance: 'auto',
 });
 
 export const DEFAULTS = Object.freeze({
@@ -119,10 +122,10 @@ export const DEFAULTS = Object.freeze({
 export const WEB_SEARCH_ENGINES = Object.freeze(['auto', 'native', 'exa', 'firecrawl', 'parallel', 'perplexity']);
 export const WEB_FETCH_ENGINES = Object.freeze(['auto', 'native', 'exa', 'openrouter', 'firecrawl', 'parallel']);
 
-/** True when OpenRouter server tools are used with this provider. */
-export function serverToolsEnabled(provider) {
+/** Provider option "auto" | true | false: "auto" = on for openrouter.ai. */
+function openRouterOption(provider, key) {
   if (!provider) return false;
-  const value = provider.serverTools ?? PROVIDER_DEFAULTS.serverTools;
+  const value = provider[key] ?? PROVIDER_DEFAULTS[key];
   if (value === true || value === false) return value;
   try {
     const host = new URL(provider.baseUrl).hostname.toLowerCase();
@@ -131,6 +134,12 @@ export function serverToolsEnabled(provider) {
     return false;
   }
 }
+
+/** True when OpenRouter server tools are used with this provider. */
+export const serverToolsEnabled = (provider) => openRouterOption(provider, 'serverTools');
+
+/** True when the balance can be asked to this provider. */
+export const balanceEnabled = (provider) => openRouterOption(provider, 'balance');
 
 const ASSISTANT_MESSAGE_MODES = ['raw', 'standard'];
 const MAX_TOKENS_FIELDS = ['max_tokens', 'max_completion_tokens'];
@@ -276,6 +285,7 @@ function validateProvider(p, index) {
   if (!ASSISTANT_MESSAGE_MODES.includes(p.assistantMessages)) fail(`"assistantMessages" must be one of: ${ASSISTANT_MESSAGE_MODES.join(', ')}.`);
   if (!MAX_TOKENS_FIELDS.includes(p.maxTokensField)) fail(`"maxTokensField" must be one of: ${MAX_TOKENS_FIELDS.join(', ')}.`);
   if (p.serverTools !== 'auto' && typeof p.serverTools !== 'boolean') fail('"serverTools" must be "auto", true or false.');
+  if (p.balance !== 'auto' && typeof p.balance !== 'boolean') fail('"balance" must be "auto", true or false.');
 }
 
 /**

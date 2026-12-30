@@ -357,6 +357,8 @@ test('model filters and sort: helpers, page form without JavaScript', async () =
   assert.equal(ids({ output: ['text'] }).length, 8);
   assert.ok(!ids({ output: ['tools'] }).includes('mistralai/pixtral-large-2502'));
   assert.deepEqual(ids({ text: 'FREE' }), ['openrouter/free', 'inclusionai/ling-3.2-flash:free']);
+  assert.deepEqual(ids({ text: 'neon  GEMINI' }), ['google/gemini-4-neon'], 'words in any order');
+  assert.deepEqual(ids({ text: 'gemini pixtral' }), [], 'every word needed');
   const byPrice = ids({ sort: 'price' });
   assert.deepEqual(byPrice.slice(0, 4), ['openrouter/free', 'inclusionai/ling-3.2-flash:free', 'mock/image-only', 'xiaomi/mimo-v2.6-flash-mopd'], 'free first, ties in name order');
   assert.equal(byPrice.at(-1), 'openai/gpt-6.2-astra-pro');

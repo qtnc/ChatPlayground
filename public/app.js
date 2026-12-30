@@ -449,6 +449,16 @@
       if (parts.length) announce(parts.join(' '));
     });
 
+    // Ctrl+U anywhere in the page (instead of the browser's "view source")
+    // opens the file chooser; the focus stays where it is. Not behind a
+    // modal dialog, where the page is inert.
+    document.addEventListener('keydown', (event) => {
+      if (event.key.toLowerCase() !== 'u' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      if (!event.repeat) input.click();
+    });
+
     listEl.addEventListener('click', (event) => {
       const button = event.target.closest?.('button.attachment-remove');
       const li = button?.closest('li');

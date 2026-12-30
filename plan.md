@@ -1178,6 +1178,10 @@ Status legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[-]` skipped.
   implemented. New `server/export.js` (`exportConversation`,
   `shiftHeadings`, `exportFileName`), route `GET /c/<id>/export`, link
   in the conversation options. 269 tests (`test/export.test.js`).
+- 2026-12-30 — Three requests outside the plan: Ctrl+U attaches files,
+  model text filter word by word, balance page (`/balance`,
+  `server/balance.js`, provider option `balance`, mock `/v1/credits` and
+  `/v1/key`). User test (JAWS) pending. Next is still step 28.
 
 ## 0. Architecture overview
 

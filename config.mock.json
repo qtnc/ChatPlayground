@@ -6,7 +6,8 @@
       "name": "Mock",
       "baseUrl": "http://127.0.0.1:3001/v1/",
       "apiKeyFile": "",
-      "serverTools": true
+      "serverTools": true,
+      "balance": true
     },
     {
       "name": "Mock standard",

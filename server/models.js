@@ -303,12 +303,14 @@ export function modelPrice(model) {
 
 /**
  * True when the model has every capability asked for, belongs to one of the
- * providers (none given = any) and its name or id contains the text.
+ * providers (none given = any) and its name and id contain every word
+ * of the text, in any order ("gemini latest" finds "Gemini Flash Latest").
  */
 export function modelMatches(model, { text = '', providers = [], input = [], output = [] } = {}) {
   if (providers.length && !providers.includes(model.provider)) return false;
-  const query = text.toLowerCase();
-  if (query && !`${model.name} ${model.id}`.toLowerCase().includes(query)) return false;
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const searched = `${model.name} ${model.id}`.toLowerCase();
+  if (!words.every((word) => searched.includes(word))) return false;
   if (!input.every((m) => model.inputModalities.includes(m))) return false;
   return output.every((m) => (m === 'tools' ? model.tools : model.outputModalities.includes(m)));
 }
